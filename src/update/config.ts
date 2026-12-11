@@ -1,5 +1,5 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
-/** Single place to retarget update checks / download URLs. */
+/** Single place for the GitHub repo used by update checks / download URLs. */
 export const UPDATE_REPO = {
   owner: 'khmarenko-tech',
   name: 'Pback-player',
@@ -16,7 +16,7 @@ export function latestReleaseApiUrl(): string {
 }
 
 export function expectedApkName(version: string): string {
-  return `pback-player-${version}.apk`
+  return `playback-player-${version}.apk`
 }
 
 export function expectedApkUrl(version: string): string {

@@ -76,7 +76,7 @@ async function requestLatestReleaseJson(): Promise<Response> {
     method: 'GET',
     headers: {
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'Pback-player',
+      'User-Agent': 'Playback-player',
     },
   })
 }

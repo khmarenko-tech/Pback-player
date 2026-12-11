@@ -1,4 +1,4 @@
-package ru.gigplayer.backing;
+package ru.khmarenko.playbackplayer;
 
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 

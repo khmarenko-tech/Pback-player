@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "ru.gigplayer.backing"
+    namespace = "ru.khmarenko.playbackplayer"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "ru.gigplayer.backing"
+        applicationId "ru.khmarenko.playbackplayer"
         minSdkVersion rootProject.ext.minSdkVersion
         // Informal device builds were v1–v3; 1.1.0=4 … 1.3.0=6; this release is 1.4.0.
         versionCode 7
@@ -31,13 +31,13 @@ android {
     }
 }
 
-// Name APKs pback-player-<versionName>.apk (matches GitHub Releases asset rule).
+// Name APKs playback-player-<versionName>.apk (matches GitHub Releases asset rule).
 def renameApk = { String buildType ->
     def versionName = android.defaultConfig.versionName
     def dir = file("${project.buildDir}/outputs/apk/${buildType}")
     if (!dir.exists()) return
-    dir.listFiles()?.findAll { it.name.endsWith('.apk') && !it.name.startsWith('pback-player-') }?.each { apk ->
-        def target = new File(dir, "pback-player-${versionName}.apk")
+    dir.listFiles()?.findAll { it.name.endsWith('.apk') && !it.name.startsWith('playback-player-') }?.each { apk ->
+        def target = new File(dir, "playback-player-${versionName}.apk")
         if (target.exists()) target.delete()
         apk.renameTo(target)
         logger.lifecycle("Renamed APK -> ${target.name}")

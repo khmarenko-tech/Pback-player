@@ -1,4 +1,4 @@
-package ru.gigplayer.backing;
+package ru.khmarenko.playbackplayer;
 
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 
@@ -145,7 +145,7 @@ public class ApkInstallerPlugin extends Plugin {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(120_000);
-            connection.setRequestProperty("User-Agent", "Pback-player");
+            connection.setRequestProperty("User-Agent", "Playback-player");
             connection.setRequestProperty("Accept", "*/*");
             int code = connection.getResponseCode();
             if (code >= 300 && code < 400) {

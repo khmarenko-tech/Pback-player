@@ -2,12 +2,12 @@
 import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
-  appId: 'ru.gigplayer.backing',
+  appId: 'ru.khmarenko.playbackplayer',
   appName: 'Playback-player',
   webDir: 'dist',
   android: {
     allowMixedContent: false,
-    backgroundColor: '#0b0c0e',
+    backgroundColor: '#0B1220',
   },
   server: {
     androidScheme: 'https',

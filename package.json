@@ -1,5 +1,5 @@
 {
-  "name": "gig-backing-player",
+  "name": "playback-player",
   "private": true,
   "version": "1.4.0",
   "license": "UNLICENSED",

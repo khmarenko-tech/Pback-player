@@ -83,8 +83,8 @@ describe('parseLatestRelease', () => {
 
 describe('releasePageUrl', () => {
   it('points at the tag page', () => {
-    expect(releasePageUrl('1.2.0')).toBe(
-      'https://github.com/khmarenko-tech/Pback-player/releases/tag/v1.2.0',
+    expect(releasePageUrl('1.4.0')).toBe(
+      'https://github.com/khmarenko-tech/Pback-player/releases/tag/v1.4.0',
     )
   })
 })

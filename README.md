@@ -49,7 +49,7 @@
 
 ## Установка APK (Android)
 
-1. Скачайте `pback-player-X.Y.Z.apk` с [Releases](https://github.com/khmarenko-tech/Pback-player/releases).
+1. Скачайте `playback-player-X.Y.Z.apk` с [Releases](https://github.com/khmarenko-tech/Pback-player/releases).
 2. Откройте его в файловом менеджере.
 3. Если Android спросит — разрешите установку из этого источника.
 4. Запустите **Playback-player**.
@@ -77,7 +77,7 @@
 в 5 минут) и по кнопке «Проверить обновления» приложение без токена запрашивает
 `GET https://api.github.com/repos/khmarenko-tech/Pback-player/releases/latest`.
 
-Если есть тег `vX.Y.Z` новее текущей версии и asset ровно `pback-player-X.Y.Z.apk`
+Если есть тег `vX.Y.Z` новее текущей версии и asset ровно `playback-player-X.Y.Z.apk`
 (не больше 80 МБ) — диалог «Скачать» / «Позже». APK скачивается по публичному
 `browser_download_url`, сохраняется в кэш и открывается системным установщиком
 (нужно разрешение «Установка неизвестных приложений»). Если скачивание не
@@ -95,7 +95,7 @@ npm test
 npm run build
 npx cap sync android
 cd android && ./gradlew assembleDebug
-# APK: android/app/build/outputs/apk/debug/pback-player-<version>.apk
+# APK: android/app/build/outputs/apk/debug/playback-player-<version>.apk
 ```
 
 ## Ограничения

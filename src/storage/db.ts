@@ -7,7 +7,7 @@ import {
   type SongSettings,
 } from '../audio/types'
 
-interface GigPlayerDB extends DBSchema {
+interface PlaybackPlayerDB extends DBSchema {
   songs: {
     key: string
     value: SongSettings
@@ -31,14 +31,14 @@ interface GigPlayerDB extends DBSchema {
   }
 }
 
-const DB_NAME = 'gig-backing-player'
+const DB_NAME = 'playback-player'
 const DB_VERSION = 2
 
-let dbPromise: Promise<IDBPDatabase<GigPlayerDB>> | null = null
+let dbPromise: Promise<IDBPDatabase<PlaybackPlayerDB>> | null = null
 
-export function getDb(): Promise<IDBPDatabase<GigPlayerDB>> {
+export function getDb(): Promise<IDBPDatabase<PlaybackPlayerDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<GigPlayerDB>(DB_NAME, DB_VERSION, {
+    dbPromise = openDB<PlaybackPlayerDB>(DB_NAME, DB_VERSION, {
       upgrade(db, oldVersion) {
         if (!db.objectStoreNames.contains('songs')) {
           db.createObjectStore('songs', { keyPath: 'id' })

@@ -1,6 +1,6 @@
 # Third-party notices / Уведомления о стороннем ПО
 
-Playback-player / Pback-player proprietary code is **not** open source. See `LICENSE`.
+Playback-player proprietary code is **not** open source. See `LICENSE`.
 The following third-party packages are used; their licenses require attribution.
 
 Проприетарный код Playback-player не является open source (см. `LICENSE`).
@@ -485,7 +485,7 @@ The following third-party packages are used; their licenses require attribution.
 
 ### UNLICENSED
 
-- `gig-backing-player@1.1.0`
+- `playback-player@1.4.0`
 
 ### Unlicense
 
