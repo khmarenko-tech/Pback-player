@@ -159,6 +159,12 @@ export class AudioEngine {
     return buf
   }
 
+  /** Duration from the decode cache, if the blob was already warmed. */
+  getCachedDuration(cacheKey: string): number | null {
+    const buf = this.bufferCache.get(cacheKey)
+    return buf ? buf.duration : null
+  }
+
   /**
    * Start playback ASAP after a user gesture.
    * Uses direct stereo path when not swapping; matrix only when swap is on.

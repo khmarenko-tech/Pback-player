@@ -104,6 +104,8 @@ export async function importBundle(file: File | Blob): Promise<void> {
       bpm: song.bpm,
       audioFileName: song.audioFileName,
       audioBlobId: song.audioBlobId,
+      durationSec:
+        typeof song.durationSec === 'number' ? song.durationSec : undefined,
       padIndex: song.padIndex,
     })
   }

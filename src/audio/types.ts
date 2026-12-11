@@ -7,6 +7,8 @@ export type SongSettings = {
   audioFileName?: string
   /** Key into IndexedDB blob store */
   audioBlobId?: string
+  /** Decoded duration in seconds, if known */
+  durationSec?: number
   padIndex: number
 }
 

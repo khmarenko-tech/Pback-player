@@ -1,11 +1,11 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useState } from 'react'
 import { ConfirmDialog } from './components/ConfirmDialog'
-import { PadGrid } from './components/PadGrid'
 import { SetlistTabs } from './components/SetlistTabs'
 import { SettingsPanel } from './components/SettingsPanel'
 import { SongEditor } from './components/SongEditor'
 import { PlaybackProgress } from './components/PlaybackProgress'
+import { TrackList } from './components/TrackList'
 import { TransportBar } from './components/TransportBar'
 import { UpdateDialog } from './components/UpdateDialog'
 import { useWakeLock } from './hooks/useWakeLock'
@@ -22,16 +22,18 @@ function Shell() {
       <TransportBar />
       <PlaybackProgress />
       <SetlistTabs />
-      <PadGrid />
-      <footer className="app__footer">
-        <div className="routing-chip">
-          {global.swapLR ? 'Выход: L↔R (каналы свапнуты)' : 'Выход: L=клик · R=минус'}
+      <TrackList />
+      <footer className="app__bottom">
+        <p className="hint-line">Нажатие — старт · удержание — выбрать файл</p>
+        <div className="app__footer">
+          <div className="routing-chip">
+            {global.swapLR ? 'Выход: L↔R (каналы свапнуты)' : 'Выход: L=клик · R=минус'}
+          </div>
+          <button type="button" className="btn btn--ghost" onClick={() => setSettingsOpen(true)}>
+            Настройки
+          </button>
         </div>
-        <button type="button" className="btn btn--ghost" onClick={() => setSettingsOpen(true)}>
-          Настройки
-        </button>
       </footer>
-      <p className="hint-line">Короткое нажатие — старт · Долгое / ПКМ — назначить файл</p>
       <SongEditor />
       <ConfirmDialog />
       <UpdateDialog />

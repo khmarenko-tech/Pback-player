@@ -23,7 +23,7 @@ export function SongEditor() {
     <div className="modal" role="dialog" aria-modal="true">
       <div className="modal__panel song-editor">
         <header className="modal__head">
-          <h2>Пад {draft.padIndex + 1}</h2>
+          <h2>Трек {draft.padIndex + 1}</h2>
           <button type="button" className="btn btn--ghost" onClick={closeEditor}>
             Закрыть
           </button>

@@ -278,8 +278,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         if (!next.name.trim()) {
           next.name =
-            next.audioFileName?.replace(/\.[^.]+$/, '') || `Пад ${next.padIndex + 1}`
+            next.audioFileName?.replace(/\.[^.]+$/, '') || `Трек ${next.padIndex + 1}`
         }
+
+        // Warm decode + remember duration for the list
+        if (next.audioBlobId) {
+          const blob = await loadAudioBlob(next.audioBlobId)
+          if (blob) {
+            await audioEngine.ensureRunning()
+            const buffer = await audioEngine.getBuffer(
+              next.audioBlobId,
+              await blob.arrayBuffer(),
+            )
+            next = { ...next, durationSec: buffer.duration }
+          }
+        }
+
         await saveSong(next)
 
         setSongs((prev) => {
@@ -294,15 +308,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const updated = { ...activeSetlist, songIds }
           await saveSetlist(updated)
           setSetlists((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
-        }
-
-        // Warm decode cache after save
-        if (next.audioBlobId) {
-          void loadAudioBlob(next.audioBlobId).then(async (blob) => {
-            if (!blob) return
-            await audioEngine.ensureRunning()
-            await audioEngine.getBuffer(next.audioBlobId!, await blob.arrayBuffer())
-          })
         }
 
         setEditingSong(null)

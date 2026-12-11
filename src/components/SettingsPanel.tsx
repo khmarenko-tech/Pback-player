@@ -118,16 +118,16 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
         </section>
 
         <section>
-          <h3>Число падов</h3>
+          <h3>Количество треков в сете</h3>
           <p className="hint">
-            Для текущего сетлиста «{active?.name ?? '—'}». Меньше падов — крупнее кнопки.
-            Скрытые назначения не удаляются.
+            Для текущего сетлиста «{active?.name ?? '—'}». Уменьшение скрывает лишние
+            слоты; назначения не удаляются.
           </p>
           <div className="pad-count">
             <button
               type="button"
               className="btn btn--ghost pad-count__btn"
-              aria-label="Меньше падов"
+              aria-label="Меньше треков"
               disabled={!active || padCount <= MIN_PAD_COUNT}
               onClick={() => {
                 if (!active) return
@@ -138,7 +138,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             </button>
             <label className="field pad-count__field">
               <span>
-                {padCount} {padCount === 1 ? 'пад' : padCount < 5 ? 'пада' : 'падов'}
+                {padCount}{' '}
+                {padCount === 1 ? 'трек' : padCount < 5 ? 'трека' : 'треков'}
               </span>
               <input
                 type="range"
@@ -156,7 +157,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             <button
               type="button"
               className="btn btn--ghost pad-count__btn"
-              aria-label="Больше падов"
+              aria-label="Больше треков"
               disabled={!active || padCount >= MAX_PAD_COUNT}
               onClick={() => {
                 if (!active) return
@@ -168,8 +169,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
           </div>
           {hiddenAssigned > 0 && (
             <p className="hint hint--warn">
-              Скрыто назначенных песен: {hiddenAssigned}. Увеличьте число падов, чтобы снова
-              увидеть их — ничего не удалено.
+              Скрыто назначенных песен: {hiddenAssigned}. Увеличьте количество треков,
+              чтобы снова увидеть их — ничего не удалено.
             </p>
           )}
         </section>
