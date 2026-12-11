@@ -49,13 +49,19 @@
 
 ## Установка APK (Android)
 
-1. Скачайте `playback-player-X.Y.Z.apk` с [Releases](https://github.com/khmarenko-tech/Pback-player/releases).
+1. Скачайте `playback-player-X.Y.Z.apk` с [Releases](https://github.com/khmarenko-tech/Pback-player/releases)
+   (flavor **github**, с проверкой обновлений).
 2. Откройте его в файловом менеджере.
 3. Если Android спросит — разрешите установку из этого источника.
 4. Запустите **Playback-player**.
 
-> Сборка подписана отладочным ключом среды сборки: система может показать
-> предупреждение — для личного использования на сцене это нормально.
+> С **1.6.0** релизы подписаны постоянным RELEASE-ключом. Обновление поверх
+> старых debug-сборок невозможно: удалите прежнюю версию и установите заново.
+> Перед удалением сделайте **Экспорт** в Настройках — иначе сетлисты и файлы
+> пропадут вместе с данными приложения.
+
+Сборка **RuStore** (`playback-player-X.Y.Z-rustore.apk`) без GitHub-обновлений —
+для каталога RuStore. Политика: [`docs/privacy.md`](docs/privacy.md).
 
 ## Установка как PWA (Chrome на Android)
 
@@ -71,10 +77,24 @@
 4. **СТОП** — остановить. Бегунок показывает позицию и позволяет перемотать.
 5. Экспорт/импорт в Настройках — резервная копия сетлистов и файлов.
 
-## Обновления
+## Сборки (flavors)
 
-После того как репозиторий станет **публичным**, при запуске (не чаще раза
-в 5 минут) и по кнопке «Проверить обновления» приложение без токена запрашивает
+| Flavor | Назначение | Сеть |
+|--------|------------|------|
+| `github` | GitHub Releases, кнопка «Проверить обновления» | `api.github.com` |
+| `rustore` | RuStore, без апдейтера и `REQUEST_INSTALL_PACKAGES` | нет |
+
+```bash
+npm run android:apk:github:release
+npm run android:apk:rustore:release
+```
+
+Подпись RELEASE: см. [`docs/signing-secrets.md`](docs/signing-secrets.md) (секреты в репозиторий не кладём).
+
+## Обновления (только flavor `github`)
+
+При запуске (не чаще раза в 5 минут) и по кнопке «Проверить обновления»
+приложение без токена запрашивает
 `GET https://api.github.com/repos/khmarenko-tech/Pback-player/releases/latest`.
 
 Если есть тег `vX.Y.Z` новее текущей версии и asset ровно `playback-player-X.Y.Z.apk`
@@ -92,10 +112,10 @@
 ```bash
 npm install
 npm test
-npm run build
-npx cap sync android
-cd android && ./gradlew assembleDebug
-# APK: android/app/build/outputs/apk/debug/playback-player-<version>.apk
+npm run android:apk:github:release
+# APK: android/app/build/outputs/apk/github/release/playback-player-<version>.apk
+npm run android:apk:rustore:release
+# APK: android/app/build/outputs/apk/rustore/release/playback-player-<version>-rustore.apk
 ```
 
 ## Ограничения

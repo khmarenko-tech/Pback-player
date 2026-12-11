@@ -1,5 +1,6 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useMemo, useRef, useState } from 'react'
+import { UPDATES_ENABLED } from '../distribution'
 import { MAX_PAD_COUNT, MIN_PAD_COUNT, clampPadCount } from '../layout/padLayout'
 import { exportBundle, importBundle } from '../storage/exportImport'
 import { useApp } from '../store/AppContext'
@@ -233,24 +234,28 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
           <h3>О приложении</h3>
           <p className="hint">Playback-player · версия {currentVersion}</p>
           <p className="hint">© 2026 khmarenko-tech. Все права защищены.</p>
-          <button
-            type="button"
-            className="btn btn--primary"
-            disabled={checking}
-            onClick={() => checkUpdates(true)}
-          >
-            {checking ? 'Проверка…' : 'Проверить обновления'}
-          </button>
-          {updateInfo && <p className="hint hint--warn">{updateInfo}</p>}
-          {checkFailed && (
-            <button
-              type="button"
-              className="btn btn--ghost"
-              style={{ marginTop: 10 }}
-              onClick={openReleasesPage}
-            >
-              Открыть страницу выпусков
-            </button>
+          {UPDATES_ENABLED && (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={checking}
+                onClick={() => checkUpdates(true)}
+              >
+                {checking ? 'Проверка…' : 'Проверить обновления'}
+              </button>
+              {updateInfo && <p className="hint hint--warn">{updateInfo}</p>}
+              {checkFailed && (
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  style={{ marginTop: 10 }}
+                  onClick={openReleasesPage}
+                >
+                  Открыть страницу выпусков
+                </button>
+              )}
+            </>
           )}
           <button
             type="button"

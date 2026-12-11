@@ -1,19 +1,26 @@
 {
   "name": "playback-player",
   "private": true,
-  "version": "1.5.2",
+  "version": "1.6.0",
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:github": "tsc -b && VITE_DISTRIBUTION=github vite build",
+    "build:rustore": "tsc -b && VITE_DISTRIBUTION=rustore vite build",
     "lint": "oxlint src",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "cap:sync": "npm run build && npx cap sync android",
+    "cap:sync": "npm run build:github && npx cap sync android",
+    "cap:sync:github": "npm run build:github && npx cap sync android",
+    "cap:sync:rustore": "npm run build:rustore && npx cap sync android",
     "cap:open": "npx cap open android",
-    "android:apk": "npm run cap:sync && cd android && ./gradlew assembleDebug"
+    "android:apk": "npm run cap:sync:github && cd android && ./gradlew assembleGithubDebug",
+    "android:apk:github:release": "npm run cap:sync:github && cd android && ./gradlew assembleGithubRelease",
+    "android:apk:rustore:release": "npm run cap:sync:rustore && cd android && ./gradlew assembleRustoreRelease",
+    "android:aab:rustore:release": "npm run cap:sync:rustore && cd android && ./gradlew bundleRustoreRelease"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",

@@ -41,7 +41,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        registerPlugin(ApkInstallerPlugin.class);
+        registerGithubUpdaterIfPresent();
         super.onCreate(savedInstanceState);
         tryEnableEdgeToEdge();
         tryKeepScreenOn();
@@ -62,6 +62,23 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         tryAbandonPlaybackFocus();
         super.onDestroy();
+    }
+
+    /**
+     * ApkInstallerPlugin lives only in the {@code github} product flavor.
+     * RuStore builds omit the class and never register it.
+     */
+    @SuppressWarnings("unchecked")
+    private void registerGithubUpdaterIfPresent() {
+        if (!BuildConfig.HAS_UPDATER) {
+            return;
+        }
+        try {
+            Class<?> cls = Class.forName("ru.khmarenko.playbackplayer.ApkInstallerPlugin");
+            registerPlugin((Class<? extends com.getcapacitor.Plugin>) cls);
+        } catch (ClassNotFoundException e) {
+            Log.w(TAG, "ApkInstallerPlugin missing despite HAS_UPDATER=true", e);
+        }
     }
 
     private void tryEnableEdgeToEdge() {

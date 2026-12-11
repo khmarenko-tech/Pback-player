@@ -1,4 +1,5 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
+import { UPDATES_ENABLED } from '../distribution'
 import { useUpdate } from '../update/UpdateContext'
 
 export function UpdateDialog() {
@@ -12,7 +13,7 @@ export function UpdateDialog() {
     openReleasesPage,
     currentVersion,
   } = useUpdate()
-  if (!offer) return null
+  if (!UPDATES_ENABLED || !offer) return null
 
   return (
     <div className="modal modal--elevated" role="alertdialog" aria-labelledby="update-title">

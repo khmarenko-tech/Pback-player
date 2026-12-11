@@ -6,7 +6,7 @@ export const UPDATE_REPO = {
 } as const
 
 /** Must stay in sync with android/app/build.gradle versionName. */
-export const APP_VERSION = '1.5.2'
+export const APP_VERSION = '1.6.0'
 
 export const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000
 export const MAX_APK_BYTES = 80 * 1024 * 1024

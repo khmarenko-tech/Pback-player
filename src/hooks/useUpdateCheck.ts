@@ -1,5 +1,6 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { UPDATES_ENABLED } from '../distribution'
 import { APP_VERSION, UPDATE_CHECK_INTERVAL_MS } from '../update/config'
 import { downloadAndInstallUpdate, type InstallProgress } from '../update/apkInstaller'
 import { wipeLegacyGithubUpdateToken } from '../update/legacyCleanup'
@@ -37,6 +38,10 @@ export function useUpdateCheck(): UpdateCheckState {
   const inFlight = useRef(false)
 
   useEffect(() => {
+    if (!UPDATES_ENABLED) {
+      setReady(true)
+      return
+    }
     void (async () => {
       await wipeLegacyGithubUpdateToken()
       setReady(true)
@@ -44,6 +49,7 @@ export function useUpdateCheck(): UpdateCheckState {
   }, [])
 
   const check = useCallback((force = false) => {
+    if (!UPDATES_ENABLED) return
     if (inFlight.current) return
     if (offer != null && !force) return
     if (dismissed.current && !force) return
@@ -98,7 +104,7 @@ export function useUpdateCheck(): UpdateCheckState {
   }, [])
 
   const download = useCallback(() => {
-    if (!offer || installing) return
+    if (!UPDATES_ENABLED || !offer || installing) return
     void (async () => {
       setInstalling(true)
       setInfo(null)
@@ -119,11 +125,12 @@ export function useUpdateCheck(): UpdateCheckState {
   }, [offer, installing])
 
   const openReleasesPage = useCallback(() => {
+    if (!UPDATES_ENABLED) return
     openInBrowser(latestReleasesPageUrl())
   }, [])
 
   useEffect(() => {
-    if (!ready) return
+    if (!UPDATES_ENABLED || !ready) return
     check(false)
     const onVis = () => {
       if (document.visibilityState === 'visible') check(false)

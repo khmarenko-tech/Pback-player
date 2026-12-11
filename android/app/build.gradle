@@ -7,37 +7,121 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Release signing: env vars (CI) or local keystore.properties next to this module / secrets dir.
+// Never commit the keystore or passwords — repo is public.
+def loadReleaseSigning = {
+    def cfg = [:]
+    def envStore = System.getenv('RELEASE_KEYSTORE_FILE')
+    def envPass = System.getenv('RELEASE_KEYSTORE_PASSWORD')
+    def envAlias = System.getenv('RELEASE_KEY_ALIAS')
+    def envKeyPass = System.getenv('RELEASE_KEY_PASSWORD')
+    if (envStore && envPass && envAlias && envKeyPass && file(envStore).exists()) {
+        cfg.storeFile = file(envStore)
+        cfg.storePassword = envPass
+        cfg.keyAlias = envAlias
+        cfg.keyPassword = envKeyPass
+        return cfg
+    }
+    def propsFile = [
+        file("${rootDir}/keystore.properties"),
+        file("${projectDir}/keystore.properties"),
+        file('/agent/secrets/keystore.properties'),
+    ].find { it.exists() }
+    if (propsFile != null) {
+        def props = new Properties()
+        propsFile.withInputStream { props.load(it) }
+        def store = props['storeFile'] ?: props['RELEASE_KEYSTORE_FILE']
+        if (store) {
+            def storeFile = file(store)
+            if (!storeFile.isAbsolute()) {
+                storeFile = file("${propsFile.parentFile}/${store}")
+            }
+            if (storeFile.exists()) {
+                cfg.storeFile = storeFile
+                cfg.storePassword = props['storePassword'] ?: props['RELEASE_KEYSTORE_PASSWORD']
+                cfg.keyAlias = props['keyAlias'] ?: props['RELEASE_KEY_ALIAS']
+                cfg.keyPassword = props['keyPassword'] ?: props['RELEASE_KEY_PASSWORD']
+                return cfg
+            }
+        }
+    }
+    return null
+}
+
+def releaseSigning = loadReleaseSigning()
+
 android {
     namespace = "ru.khmarenko.playbackplayer"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "ru.khmarenko.playbackplayer"
         minSdkVersion rootProject.ext.minSdkVersion
-        // Informal device builds were v1–v3; 1.1.0=4 … 1.4.0=7; this release is 1.5.2.
-        versionCode 10
-        versionName "1.5.2"
+        // Informal device builds were v1–v3; 1.1.0=4 … 1.5.2=10; this release is 1.6.0.
+        versionCode 11
+        versionName "1.6.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+
+    flavorDimensions "distribution"
+    productFlavors {
+        github {
+            dimension "distribution"
+            buildConfigField "boolean", "HAS_UPDATER", "true"
+            buildConfigField "String", "DISTRIBUTION", "\"github\""
+        }
+        rustore {
+            dimension "distribution"
+            buildConfigField "boolean", "HAS_UPDATER", "false"
+            buildConfigField "String", "DISTRIBUTION", "\"rustore\""
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (releaseSigning != null) {
+                storeFile releaseSigning.storeFile
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseSigning != null) {
+                signingConfig signingConfigs.release
+            } else {
+                // Local/dev fallback — same as historical debug-signed APKs.
+                signingConfig signingConfigs.debug
+                logger.lifecycle('WARNING: release signing secrets missing; using debug keystore')
+            }
         }
+        debug {
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 }
 
-// Name APKs playback-player-<versionName>.apk (matches GitHub Releases asset rule).
-def renameApk = { String buildType ->
+// Name APKs: github → playback-player-<ver>.apk ; rustore → playback-player-<ver>-rustore.apk
+def renameFlavorApk = { String flavor, String buildType, String suffix ->
     def versionName = android.defaultConfig.versionName
-    def dir = file("${project.buildDir}/outputs/apk/${buildType}")
+    def dir = file("${project.buildDir}/outputs/apk/${flavor}/${buildType}")
     if (!dir.exists()) return
+    def name = suffix
+        ? "playback-player-${versionName}-${suffix}.apk"
+        : "playback-player-${versionName}.apk"
     dir.listFiles()?.findAll { it.name.endsWith('.apk') && !it.name.startsWith('playback-player-') }?.each { apk ->
-        def target = new File(dir, "playback-player-${versionName}.apk")
+        def target = new File(dir, name)
         if (target.exists()) target.delete()
         apk.renameTo(target)
         logger.lifecycle("Renamed APK -> ${target.name}")
@@ -45,11 +129,17 @@ def renameApk = { String buildType ->
 }
 
 tasks.configureEach { task ->
-    if (task.name == 'assembleDebug') {
-        task.doLast { renameApk('debug') }
+    if (task.name == 'assembleGithubDebug') {
+        task.doLast { renameFlavorApk('github', 'debug', null) }
     }
-    if (task.name == 'assembleRelease') {
-        task.doLast { renameApk('release') }
+    if (task.name == 'assembleGithubRelease') {
+        task.doLast { renameFlavorApk('github', 'release', null) }
+    }
+    if (task.name == 'assembleRustoreDebug') {
+        task.doLast { renameFlavorApk('rustore', 'debug', 'rustore') }
+    }
+    if (task.name == 'assembleRustoreRelease') {
+        task.doLast { renameFlavorApk('rustore', 'release', 'rustore') }
     }
 }
 
