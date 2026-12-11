@@ -1,0 +1,69 @@
+# Dependencies & local installs
+node_modules/
+.npm/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-ssr/
+build/
+out/
+.turbo/
+.vite/
+*.tsbuildinfo
+
+# Artifacts / packaged releases (keep out of source repo)
+artifacts/
+*.apk
+*.aab
+*.ipa
+
+# Logs & caches
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.cache/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.keystore
+*.jks
+google-services.json
+local.properties
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+Thumbs.db
+
+# Capacitor / Android local & build
+android/.gradle/
+android/**/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/captain-definition
+android/app/release/
+android/key.properties
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Misc
+*.local
+.vercel/
+.firebase/

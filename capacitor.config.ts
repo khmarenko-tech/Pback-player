@@ -1,0 +1,16 @@
+import type { CapacitorConfig } from '@capacitor/cli'
+
+const config: CapacitorConfig = {
+  appId: 'ru.gigplayer.backing',
+  appName: 'Гиг-плеер',
+  webDir: 'dist',
+  android: {
+    allowMixedContent: false,
+    backgroundColor: '#0b0c0e',
+  },
+  server: {
+    androidScheme: 'https',
+  },
+}
+
+export default config
