@@ -1,0 +1,73 @@
+Copyright (c) 2026 khmarenko-tech. Все права защищены / All rights reserved.
+
+================================================================================
+РУССКИЙ
+================================================================================
+
+Настоящая программа для ЭВМ «Гиг-плеер» / Pback-player (далее — «Программа»)
+и все связанные с ней материалы (исходный код, документация, графика, сборки APK
+и иные объекты) являются объектами исключительного права правообладателя
+khmarenko-tech.
+
+Исключительное право на программу для ЭВМ возникает с момента её создания
+(ст. 1259, 1261, 1270 Гражданского кодекса Российской Федерации). Незаконное
+использование Программы влечёт ответственность, предусмотренную законодательством
+Российской Федерации, в том числе ст. 1301 ГК РФ.
+
+Исходный код может быть опубликован на GitHub исключительно для просмотра.
+Без предварительного письменного разрешения правообладателя запрещается
+копировать, изменять, распространять, публиковать, сублицензировать, продавать
+Программу или использовать её (целиком или частично) в других проектах.
+
+Единственное исключение — то, что прямо требуют Условия использования GitHub
+(GitHub Terms of Service), раздел D.5, для публичных репозиториев: просмотр и
+создание форка в пределах платформы GitHub. Это не даёт права на иное
+использование за пределами требований GitHub ToS.
+
+Официальный APK, опубликованный правообладателем, разрешается устанавливать и
+использовать в личных некоммерческих целях.
+
+Программа предоставляется «как есть» (AS IS), без каких-либо гарантий.
+Правообладатель не несёт ответственности за любой ущерб, прямой или косвенный,
+связанный с использованием или невозможностью использования Программы.
+
+По вопросам разрешений обращайтесь через профиль GitHub правообладателя:
+https://github.com/khmarenko-tech
+
+Лицензия SPDX на открытый исходный код не применяется. Это не open-source
+лицензия.
+
+================================================================================
+ENGLISH
+================================================================================
+
+The computer program “Gig Player” / Pback-player (the “Software”) and all related
+materials (source code, documentation, artwork, APK builds, and other works) are
+the exclusive intellectual property of the rightsholder khmarenko-tech.
+
+Under Russian law, the exclusive right in a computer program arises upon its
+creation (Arts. 1259, 1261, 1270 of the Civil Code of the Russian Federation).
+Unauthorized use may entail liability under applicable law, including Art. 1301
+of the Civil Code of the Russian Federation.
+
+Source code may be published on GitHub for viewing only. Without the prior
+written permission of the rightsholder, you may not copy, modify, distribute,
+publish, sublicense, sell, or use the Software (in whole or in part) in other
+projects.
+
+The only exception is what GitHub Terms of Service section D.5 require for
+public repositories (viewing and forking within GitHub). That does not grant any
+broader rights outside what GitHub ToS require.
+
+The official APK published by the rightsholder may be installed and used for
+personal, non-commercial purposes.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND. THE RIGHTSHOLDER
+SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM USE
+OF THE SOFTWARE.
+
+For permissions, contact the rightsholder via the GitHub profile:
+https://github.com/khmarenko-tech
+
+No SPDX open-source license applies. This is proprietary software, not open
+source.

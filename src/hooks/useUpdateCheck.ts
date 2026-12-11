@@ -1,11 +1,8 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { APP_VERSION, UPDATE_CHECK_INTERVAL_MS } from '../update/config'
 import { downloadAndInstallUpdate, type InstallProgress } from '../update/apkInstaller'
-import {
-  clearGithubUpdateToken,
-  getGithubUpdateToken,
-  setGithubUpdateToken,
-} from '../update/tokenStore'
+import { wipeLegacyGithubUpdateToken } from '../update/legacyCleanup'
 import { fetchUpdateOffer, fetchUpdateOfferStrict, type UpdateOffer } from '../update/updates'
 
 export type UpdateCheckState = {
@@ -13,13 +10,9 @@ export type UpdateCheckState = {
   checking: boolean
   installing: boolean
   info: string | null
-  token: string
-  tokenLoaded: boolean
   check: (force?: boolean) => void
   later: () => void
   download: () => void
-  setToken: (token: string) => Promise<void>
-  clearToken: () => Promise<void>
   currentVersion: string
 }
 
@@ -28,17 +21,15 @@ export function useUpdateCheck(): UpdateCheckState {
   const [checking, setChecking] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [info, setInfo] = useState<string | null>(null)
-  const [token, setTokenState] = useState('')
-  const [tokenLoaded, setTokenLoaded] = useState(false)
+  const [ready, setReady] = useState(false)
   const dismissed = useRef(false)
   const lastCheck = useRef(0)
   const inFlight = useRef(false)
 
   useEffect(() => {
     void (async () => {
-      const stored = await getGithubUpdateToken()
-      setTokenState(stored)
-      setTokenLoaded(true)
+      await wipeLegacyGithubUpdateToken()
+      setReady(true)
     })()
   }, [])
 
@@ -57,10 +48,9 @@ export function useUpdateCheck(): UpdateCheckState {
       setChecking(true)
       if (force) setInfo(null)
       try {
-        const auth = await getGithubUpdateToken()
         if (force) {
           try {
-            const found = await fetchUpdateOfferStrict(APP_VERSION, auth)
+            const found = await fetchUpdateOfferStrict(APP_VERSION)
             if (found) {
               dismissed.current = false
               setOffer(found)
@@ -72,7 +62,7 @@ export function useUpdateCheck(): UpdateCheckState {
             setInfo(e instanceof Error ? e.message : 'Не удалось проверить обновление.')
           }
         } else {
-          const found = await fetchUpdateOffer(APP_VERSION, auth)
+          const found = await fetchUpdateOffer(APP_VERSION)
           if (found) {
             dismissed.current = false
             setOffer(found)
@@ -109,42 +99,24 @@ export function useUpdateCheck(): UpdateCheckState {
     })()
   }, [offer, installing])
 
-  const setToken = useCallback(async (value: string) => {
-    await setGithubUpdateToken(value)
-    setTokenState(value.trim())
-    // Allow a fresh check after token change
-    lastCheck.current = 0
-    dismissed.current = false
-  }, [])
-
-  const clearToken = useCallback(async () => {
-    await clearGithubUpdateToken()
-    setTokenState('')
-    lastCheck.current = 0
-  }, [])
-
   useEffect(() => {
-    if (!tokenLoaded) return
+    if (!ready) return
     check(false)
     const onVis = () => {
       if (document.visibilityState === 'visible') check(false)
     }
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
-  }, [check, tokenLoaded])
+  }, [check, ready])
 
   return {
     offer,
     checking,
     installing,
     info,
-    token,
-    tokenLoaded,
     check,
     later,
     download,
-    setToken,
-    clearToken,
     currentVersion: APP_VERSION,
   }
 }

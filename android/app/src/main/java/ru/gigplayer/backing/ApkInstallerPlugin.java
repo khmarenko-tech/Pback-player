@@ -1,5 +1,7 @@
 package ru.gigplayer.backing;
 
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
+
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -21,8 +23,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Download a private GitHub release asset with a user-supplied token and hand
- * it to the system package installer. Never logs the token.
+ * Download a public GitHub release APK and hand it to the system package installer.
+ * No tokens are accepted or stored.
  */
 @CapacitorPlugin(name = "ApkInstaller")
 public class ApkInstallerPlugin extends Plugin {
@@ -53,10 +55,9 @@ public class ApkInstallerPlugin extends Plugin {
 
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
-        String assetApiUrl = call.getString("assetApiUrl");
+        String downloadUrl = call.getString("downloadUrl");
         String fileName = call.getString("fileName");
-        String token = call.getString("token");
-        if (assetApiUrl == null || assetApiUrl.isEmpty() || fileName == null || fileName.isEmpty()) {
+        if (downloadUrl == null || downloadUrl.isEmpty() || fileName == null || fileName.isEmpty()) {
             call.reject("Нет данных для скачивания");
             return;
         }
@@ -72,7 +73,7 @@ public class ApkInstallerPlugin extends Plugin {
                     call.reject("Нужно разрешение на установку неизвестных приложений");
                     return;
                 }
-                out = downloadAsset(assetApiUrl, token, fileName);
+                out = downloadFile(downloadUrl, fileName);
                 installApk(out);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
@@ -94,8 +95,8 @@ public class ApkInstallerPlugin extends Plugin {
         return pm.canRequestPackageInstalls();
     }
 
-    private File downloadAsset(String assetApiUrl, String token, String fileName) throws Exception {
-        HttpURLConnection connection = openFollowingRedirects(assetApiUrl, token, "application/octet-stream");
+    private File downloadFile(String startUrl, String fileName) throws Exception {
+        HttpURLConnection connection = openFollowingRedirects(startUrl);
         try {
             int code = connection.getResponseCode();
             if (code < 200 || code >= 300) {
@@ -133,8 +134,7 @@ public class ApkInstallerPlugin extends Plugin {
         }
     }
 
-    private HttpURLConnection openFollowingRedirects(String startUrl, String token, String accept)
-        throws Exception {
+    private HttpURLConnection openFollowingRedirects(String startUrl) throws Exception {
         String current = startUrl;
         for (int hop = 0; hop < 8; hop++) {
             if (!allowedUrl(current)) {
@@ -146,11 +146,7 @@ public class ApkInstallerPlugin extends Plugin {
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(120_000);
             connection.setRequestProperty("User-Agent", "Pback-player");
-            connection.setRequestProperty("Accept", accept);
-            // Only send the token to api.github.com — never to CDN redirect hosts.
-            if (token != null && !token.isEmpty() && isApiHost(url.getHost())) {
-                connection.setRequestProperty("Authorization", "Bearer " + token);
-            }
+            connection.setRequestProperty("Accept", "*/*");
             int code = connection.getResponseCode();
             if (code >= 300 && code < 400) {
                 String location = connection.getHeaderField("Location");
@@ -159,19 +155,11 @@ public class ApkInstallerPlugin extends Plugin {
                     throw new IllegalStateException("Сервер не указал, куда скачивать");
                 }
                 current = new URL(url, location).toString();
-                // After the first hop, asset download uses octet-stream without API Accept on CDN
-                accept = "*/*";
                 continue;
             }
             return connection;
         }
         throw new IllegalStateException("Слишком много переходов");
-    }
-
-    private static boolean isApiHost(String host) {
-        if (host == null) return false;
-        String h = host.toLowerCase();
-        return h.equals("api.github.com");
     }
 
     private static boolean allowedUrl(String url) {

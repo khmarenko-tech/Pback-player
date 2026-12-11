@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { gainsForSwap } from './routing'
 import type { GlobalSettings } from './types'
 

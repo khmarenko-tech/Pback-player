@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useState } from 'react'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { PadGrid } from './components/PadGrid'

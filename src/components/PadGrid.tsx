@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { bestPadGrid, padTypeScale } from '../layout/padLayout'
 import { useApp } from '../store/AppContext'

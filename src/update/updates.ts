@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import {
   APP_VERSION,
   MAX_APK_BYTES,
@@ -6,13 +7,11 @@ import {
   expectedApkUrl,
   latestReleaseApiUrl,
 } from './config'
-import { getGithubUpdateToken } from './tokenStore'
 
 export type UpdateOffer = {
   version: string
   /** Public browser download URL (exact GitHub Releases form). */
   url: string
-  assetId: number
   size: number
   notes: string
 }
@@ -39,7 +38,6 @@ export function parseLatestRelease(
     tag_name?: string
     body?: string | null
     assets?: Array<{
-      id?: number
       name?: string
       browser_download_url?: string
       size?: number
@@ -66,43 +64,29 @@ export function parseLatestRelease(
     if (!asset || asset.name !== expectedName) continue
     if (asset.browser_download_url !== expectedUrl) return null
     const size = Number(asset.size) || 0
-    const assetId = Number(asset.id) || 0
-    if (size <= 0 || size > MAX_APK_BYTES || assetId <= 0) return null
+    if (size <= 0 || size > MAX_APK_BYTES) return null
     const notes = typeof root.body === 'string' ? root.body.trim() : ''
-    return { version, url: expectedUrl, assetId, size, notes }
+    return { version, url: expectedUrl, size, notes }
   }
   return null
 }
 
-function authHeaders(token: string): HeadersInit {
-  const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'Pback-player',
-  }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-  return headers
-}
-
-async function requestLatestReleaseJson(token: string): Promise<Response> {
+async function requestLatestReleaseJson(): Promise<Response> {
   return fetch(latestReleaseApiUrl(), {
     method: 'GET',
-    headers: authHeaders(token),
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Pback-player',
+    },
   })
 }
 
-/**
- * Check for updates. Uses token when present; otherwise unauthenticated.
- * Never throws — returns null on any failure.
- */
+/** Silent check — never throws. */
 export async function fetchUpdateOffer(
   currentVersion: string = APP_VERSION,
-  token?: string,
 ): Promise<UpdateOffer | null> {
-  const auth = token ?? (await getGithubUpdateToken())
   try {
-    const res = await requestLatestReleaseJson(auth)
+    const res = await requestLatestReleaseJson()
     if (!res.ok) return null
     return parseLatestRelease(await res.text(), currentVersion)
   } catch {
@@ -110,38 +94,23 @@ export async function fetchUpdateOffer(
   }
 }
 
-/**
- * Manual check: throws on network/HTTP errors so Settings can show a quiet status.
- */
+/** Manual check: throws so Settings can show a quiet status line. */
 export async function fetchUpdateOfferStrict(
   currentVersion: string = APP_VERSION,
-  token?: string,
 ): Promise<UpdateOffer | null> {
-  const auth = token ?? (await getGithubUpdateToken())
-  const res = await requestLatestReleaseJson(auth)
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(
-      auth
-        ? 'Токен отклонён (401/403). Проверьте права Contents: Read.'
-        : 'Репозиторий закрыт. Вставьте ключ GitHub в настройках.',
-    )
-  }
+  const res = await requestLatestReleaseJson()
   if (res.status === 404) {
-    throw new Error(
-      auth
-        ? 'Релиз не найден (404).'
-        : 'Нет доступа без ключа (репозиторий, скорее всего, приватный).',
-    )
+    throw new Error('Релиз не найден (404).')
   }
   if (!res.ok) throw new Error(`GitHub ответил кодом ${res.status}`)
   return parseLatestRelease(await res.text(), currentVersion)
 }
 
-export function assetApiUrl(assetId: number): string {
-  return `https://api.github.com/repos/${UPDATE_REPO.owner}/${UPDATE_REPO.name}/releases/assets/${assetId}`
+export function releasePageUrl(version: string): string {
+  return `https://github.com/${UPDATE_REPO.owner}/${UPDATE_REPO.name}/releases/tag/v${version}`
 }
 
-export function openPublicDownload(url: string): void {
+export function openInBrowser(url: string): void {
   try {
     const a = document.createElement('a')
     a.href = url

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useEffect, useState } from 'react'
 import type { SongSettings } from '../audio/types'
 import { useApp } from '../store/AppContext'

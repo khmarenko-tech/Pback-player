@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useApp } from '../store/AppContext'
 
 export function ConfirmDialog() {

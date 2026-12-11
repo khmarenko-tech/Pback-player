@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useUpdate } from '../update/UpdateContext'
 
 export function UpdateDialog() {
@@ -13,7 +14,7 @@ export function UpdateDialog() {
           <pre className="update-notes">{offer.notes}</pre>
         ) : (
           <p className="hint">
-            Файл скачается через GitHub API и откроется в установщике системы.
+            Файл скачается с GitHub Releases и откроется в установщике системы.
           </p>
         )}
         {info && <p className="hint hint--warn">{info}</p>}

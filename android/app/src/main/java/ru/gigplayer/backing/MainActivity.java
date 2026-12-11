@@ -1,5 +1,6 @@
 package ru.gigplayer.backing;
 
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;

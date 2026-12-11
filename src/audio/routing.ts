@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 /**
  * Channel gains for optional L/R swap.
  * Identity (no swap): L→L, R→R. Never mono-sums or mixes channels together.

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 export const MIN_PAD_COUNT = 1
 export const MAX_PAD_COUNT = 24
 

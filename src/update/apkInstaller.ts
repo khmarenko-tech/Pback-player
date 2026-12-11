@@ -1,12 +1,12 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import { getGithubUpdateToken } from './tokenStore'
-import { assetApiUrl, openPublicDownload, type UpdateOffer } from './updates'
+import { expectedApkName } from './config'
+import { openInBrowser, releasePageUrl, type UpdateOffer } from './updates'
 
 type ApkInstallerPlugin = {
   downloadAndInstall(options: {
-    assetApiUrl: string
+    downloadUrl: string
     fileName: string
-    token?: string
   }): Promise<{ ok: boolean }>
   canInstallPackages(): Promise<{ allowed: boolean }>
   openInstallPermissionSettings(): Promise<void>
@@ -20,23 +20,28 @@ export type InstallProgress = {
 }
 
 /**
- * Download+install via native plugin when possible.
- * With a token: GitHub assets API (private releases).
- * Without a token: still try the assets API (public repo), then fall back to the browser URL.
+ * Download the public release asset and open the system package installer.
+ * On failure, open the release page in the browser.
  */
 export async function downloadAndInstallUpdate(
   offer: UpdateOffer,
   onProgress?: (p: InstallProgress) => void,
 ): Promise<void> {
-  const token = await getGithubUpdateToken()
   const native = Capacitor.isNativePlatform()
+  const fallback = () => {
+    onProgress?.({
+      phase: 'done',
+      message: 'Открываю страницу релиза…',
+    })
+    openInBrowser(releasePageUrl(offer.version))
+  }
 
   if (!native) {
     onProgress?.({
       phase: 'error',
       message: 'Установка APK доступна только в Android-приложении.',
     })
-    if (!token) openPublicDownload(offer.url)
+    fallback()
     return
   }
 
@@ -54,23 +59,11 @@ export async function downloadAndInstallUpdate(
 
     onProgress?.({ phase: 'downloading', message: 'Скачиваю обновление…' })
     await ApkInstaller.downloadAndInstall({
-      assetApiUrl: assetApiUrl(offer.assetId),
-      fileName: `pback-player-${offer.version}.apk`,
-      ...(token ? { token } : {}),
+      downloadUrl: offer.url,
+      fileName: expectedApkName(offer.version),
     })
     onProgress?.({ phase: 'done', message: 'Запущен установщик.' })
-  } catch (e) {
-    if (!token) {
-      // Public-repo fallback: browser download URL
-      onProgress?.({
-        phase: 'done',
-        message: 'Открываю ссылку на скачивание…',
-      })
-      openPublicDownload(offer.url)
-      return
-    }
-    const msg = e instanceof Error ? e.message : 'Не удалось скачать или установить'
-    onProgress?.({ phase: 'error', message: msg })
-    throw e
+  } catch {
+    fallback()
   }
 }

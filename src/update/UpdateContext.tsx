@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { createContext, useContext, type ReactNode } from 'react'
 import { useUpdateCheck, type UpdateCheckState } from '../hooks/useUpdateCheck'
 

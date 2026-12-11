@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import {
   DEFAULT_GLOBAL,

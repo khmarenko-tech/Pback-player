@@ -28,15 +28,23 @@ pnpm-debug.log*
 lerna-debug.log*
 .cache/
 
-# Env / secrets
+# Env / secrets / signing (never commit)
 .env
 .env.*
 !.env.example
 *.pem
+*.p12
+*.pfx
 *.keystore
 *.jks
+key.properties
+**/key.properties
 google-services.json
 local.properties
+**/local.properties
+secrets/
+*.secret
+credentials.json
 
 # Editor / OS
 .vscode/*

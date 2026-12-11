@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useEffect, useRef } from 'react'
 
 /** Keep screen awake while the app is visible (stage use). */

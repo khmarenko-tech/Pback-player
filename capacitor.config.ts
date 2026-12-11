@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {

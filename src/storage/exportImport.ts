@@ -1,3 +1,4 @@
+// Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import type { GlobalSettings, Setlist, SongSettings } from '../audio/types'
 import {
   getDb,
@@ -42,7 +43,7 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 export async function exportBundle(
   activeSetlistId: string | null,
 ): Promise<Blob> {
-  // Intentionally does not read meta.githubUpdateToken (or any other secrets).
+  // Does not export IndexedDB meta secrets (none are stored as of 1.2.0).
   const global = await getGlobalSettings()
   const setlists = await loadSetlists()
   const songs = await loadAllSongs()
