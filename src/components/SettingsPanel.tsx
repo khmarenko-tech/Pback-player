@@ -1,10 +1,24 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
+import { Capacitor } from '@capacitor/core'
 import { useMemo, useRef, useState } from 'react'
 import { UPDATES_ENABLED } from '../distribution'
 import { MAX_PAD_COUNT, MIN_PAD_COUNT, clampPadCount } from '../layout/padLayout'
-import { exportBundle, importBundle } from '../storage/exportImport'
+import {
+  exportAndSaveToDownloads,
+  exportAndShare,
+  importBundle,
+} from '../storage/exportImport'
 import { useApp } from '../store/AppContext'
 import { useUpdate } from '../update/UpdateContext'
+
+function showBusy(
+  setBusy: (msg: string | null) => void,
+  message: string,
+  ms = 2800,
+): void {
+  setBusy(message)
+  window.setTimeout(() => setBusy(null), ms)
+}
 
 export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const {
@@ -32,6 +46,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
   const fileRef = useRef<HTMLInputElement>(null)
   const [newName, setNewName] = useState('')
   const [showLicenses, setShowLicenses] = useState(false)
+  const [backupBusy, setBackupBusy] = useState(false)
+  const isNative = Capacitor.isNativePlatform()
 
   const active = setlists.find((s) => s.id === activeSetlistId)
   const padCount = active?.padCount ?? 12
@@ -44,31 +60,63 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
 
   if (!open) return null
 
-  const onExport = async () => {
+  const onExportShare = async () => {
+    if (backupBusy) return
+    setBackupBusy(true)
     setBusy('Экспорт…')
     try {
-      const blob = await exportBundle(activeSetlistId)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `playback-player-backup-${new Date().toISOString().slice(0, 10)}.json`
-      a.click()
-      URL.revokeObjectURL(url)
+      const result = await exportAndShare(activeSetlistId, (p) => setBusy(p.label))
+      if (result.mode === 'share') {
+        showBusy(setBusy, 'Готово: выберите, куда сохранить копию')
+      } else {
+        showBusy(setBusy, `Файл сохранён: ${result.fileName}`)
+      }
+    } catch (e) {
+      showBusy(
+        setBusy,
+        e instanceof Error ? `Ошибка экспорта: ${e.message}` : 'Ошибка экспорта',
+        4000,
+      )
     } finally {
-      setBusy(null)
+      setBackupBusy(false)
+    }
+  }
+
+  const onExportDownloads = async () => {
+    if (backupBusy) return
+    setBackupBusy(true)
+    setBusy('Экспорт…')
+    try {
+      const result = await exportAndSaveToDownloads(activeSetlistId, (p) => setBusy(p.label))
+      showBusy(setBusy, `Сохранено в Загрузки: ${result.fileName}`)
+    } catch (e) {
+      showBusy(
+        setBusy,
+        e instanceof Error ? `Ошибка сохранения: ${e.message}` : 'Ошибка сохранения',
+        4000,
+      )
+    } finally {
+      setBackupBusy(false)
     }
   }
 
   const onImport = async (file: File) => {
+    if (backupBusy) return
+    setBackupBusy(true)
     setBusy('Импорт…')
     try {
-      await importBundle(file)
+      await importBundle(file, (p) => setBusy(p.label))
       await reload()
       onClose()
+      showBusy(setBusy, 'Импорт выполнен: сетлисты и аудио восстановлены')
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Ошибка импорта')
+      showBusy(
+        setBusy,
+        e instanceof Error ? `Ошибка импорта: ${e.message}` : 'Ошибка импорта',
+        4000,
+      )
     } finally {
-      setBusy(null)
+      setBackupBusy(false)
     }
   }
 
@@ -273,6 +321,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
 в репозитории.
 
 @capacitor/* — MIT
+@capacitor/share — MIT
 @capacitor-community/keep-awake — MIT
 @fontsource/manrope — OFL-1.1
 @fontsource/oswald — OFL-1.1
@@ -286,20 +335,45 @@ vite / vitest / typescript и прочие инструменты сборки �
 
         <section>
           <h3>Резервная копия</h3>
-          <div className="field-row">
-            <button type="button" className="btn btn--primary" onClick={() => void onExport()}>
-              Экспорт
+          <p className="hint">
+            Перед удалением приложения сделайте экспорт. На Android откроется окно
+            «Поделиться» — сохраните файл в Загрузки, Диск или отправьте себе.
+          </p>
+          <div className="field-row field-row--wrap">
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={backupBusy}
+              onClick={() => void onExportShare()}
+            >
+              {isNative ? 'Экспорт (Поделиться)' : 'Экспорт'}
             </button>
-            <button type="button" className="btn btn--ghost" onClick={() => fileRef.current?.click()}>
+            {isNative && (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={backupBusy}
+                onClick={() => void onExportDownloads()}
+              >
+                Сохранить в Загрузки
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={backupBusy}
+              onClick={() => fileRef.current?.click()}
+            >
               Импорт
             </button>
             <input
               ref={fileRef}
               type="file"
-              accept="application/json,.json"
+              accept="application/json,.json,text/json,*/*"
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0]
+                e.target.value = ''
                 if (f) void onImport(f)
               }}
             />

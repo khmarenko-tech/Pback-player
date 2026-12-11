@@ -604,6 +604,17 @@ select {
   gap: 10px;
 }
 
+.field-row--wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.field-row--wrap .btn {
+  flex: 1 1 auto;
+  min-width: min(100%, 140px);
+}
+
 .check {
   display: flex;
   align-items: center;
