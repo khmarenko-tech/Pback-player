@@ -123,11 +123,13 @@ export function PadGrid() {
             }}
           >
             {isPlaying && <span className="pad__progress" aria-hidden />}
-            <span className="pad__index">{i + 1}</span>
+            <div className="pad__top">
+              <span className="pad__index">{i + 1}</span>
+              {isPlaying && <span className="pad__badge">Играет</span>}
+              {isNext && <span className="pad__badge pad__badge--next">Далее</span>}
+            </div>
             <span className="pad__name">{song?.name || 'Пусто'}</span>
             {song?.bpm != null && <span className="pad__meta">{song.bpm} BPM</span>}
-            {isPlaying && <span className="pad__badge">Играет</span>}
-            {isNext && <span className="pad__badge pad__badge--next">Далее</span>}
           </button>
         )
       })}

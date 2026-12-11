@@ -36,7 +36,11 @@ function Shell() {
       <ConfirmDialog />
       <UpdateDialog />
       <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      {busyMessage && <div className="toast">{busyMessage}</div>}
+      {busyMessage && (
+        <div className="toast" role="status" aria-live="polite">
+          <div className="toast__panel">{busyMessage}</div>
+        </div>
+      )}
     </div>
   )
 }

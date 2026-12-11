@@ -1,23 +1,33 @@
 package ru.gigplayer.backing;
 
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
+
 import android.content.Context;
+import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.View;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 /**
  * Capacitor host. Keep-screen-on for stage use.
  * Audio focus is best-effort only — never crash launch / playback if it fails.
+ * WindowInsets are forwarded to CSS as --safe-* so the Web UI clears system bars.
  */
 public class MainActivity extends BridgeActivity {
-    private static final String TAG = "GigPlayer";
+    private static final String TAG = "PlaybackPlayer";
 
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
@@ -26,7 +36,6 @@ public class MainActivity extends BridgeActivity {
     /** No-op listener: we must not pause/stop Web Audio on duck or transient loss. */
     private final AudioManager.OnAudioFocusChangeListener focusListener =
         focusChange -> {
-            // Intentionally empty. Stage playback continues regardless of focus changes.
             Log.d(TAG, "audio focus change: " + focusChange);
         };
 
@@ -36,7 +45,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         tryEnableEdgeToEdge();
         tryKeepScreenOn();
-        // Never let focus setup abort activity start
+        tryInstallInsetsBridge();
         tryRequestPlaybackFocus();
     }
 
@@ -58,8 +67,51 @@ public class MainActivity extends BridgeActivity {
     private void tryEnableEdgeToEdge() {
         try {
             EdgeToEdge.enable(this);
+            WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(false);
+                controller.setAppearanceLightNavigationBars(false);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "EdgeToEdge.enable failed (non-fatal)", t);
+        }
+    }
+
+    private void tryInstallInsetsBridge() {
+        try {
+            final WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            final View target = webView != null ? webView : getWindow().getDecorView();
+            ViewCompat.setOnApplyWindowInsetsListener(target, (v, windowInsets) -> {
+                Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                pushSafeInsets(bars.top, bars.right, bars.bottom, bars.left);
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(target);
+        } catch (Throwable t) {
+            Log.w(TAG, "insets bridge failed (non-fatal)", t);
+        }
+    }
+
+    private void pushSafeInsets(int top, int right, int bottom, int left) {
+        try {
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (webView == null) return;
+            String js =
+                "(function(){var r=document.documentElement;"
+                    + "r.style.setProperty('--safe-top','" + top + "px');"
+                    + "r.style.setProperty('--safe-right','" + right + "px');"
+                    + "r.style.setProperty('--safe-bottom','" + bottom + "px');"
+                    + "r.style.setProperty('--safe-left','" + left + "px');"
+                    + "})();";
+            webView.post(() -> webView.evaluateJavascript(js, null));
+        } catch (Throwable t) {
+            Log.w(TAG, "pushSafeInsets failed (non-fatal)", t);
         }
     }
 
@@ -104,8 +156,6 @@ public class MainActivity extends BridgeActivity {
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build();
 
-            // Listener is required when using delayed focus or pause-on-duck.
-            // We pass a no-op listener and do NOT pause on duck — stage must keep playing.
             focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(focusListener)

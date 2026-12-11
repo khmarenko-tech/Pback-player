@@ -7,7 +7,7 @@ export function ConfirmDialog() {
   const song = songs.find((s) => s.id === pendingConfirm.songId)
 
   return (
-    <div className="modal" role="alertdialog">
+    <div className="modal" role="alertdialog" aria-modal="true">
       <div className="modal__panel confirm">
         <h2>Переключить трек?</h2>
         <p>
