@@ -5,8 +5,10 @@ import { SetlistTabs } from './components/SetlistTabs'
 import { SettingsPanel } from './components/SettingsPanel'
 import { SongEditor } from './components/SongEditor'
 import { TransportBar } from './components/TransportBar'
+import { UpdateDialog } from './components/UpdateDialog'
 import { useWakeLock } from './hooks/useWakeLock'
 import { AppProvider, useApp } from './store/AppContext'
+import { UpdateProvider } from './update/UpdateContext'
 
 function Shell() {
   const { busyMessage, global } = useApp()
@@ -29,6 +31,7 @@ function Shell() {
       <p className="hint-line">Короткое нажатие — старт · Долгое / ПКМ — назначить файл</p>
       <SongEditor />
       <ConfirmDialog />
+      <UpdateDialog />
       <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {busyMessage && <div className="toast">{busyMessage}</div>}
     </div>
@@ -38,7 +41,9 @@ function Shell() {
 export default function App() {
   return (
     <AppProvider>
-      <Shell />
+      <UpdateProvider>
+        <Shell />
+      </UpdateProvider>
     </AppProvider>
   )
 }

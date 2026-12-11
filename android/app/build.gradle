@@ -13,8 +13,9 @@ android {
     defaultConfig {
         applicationId "ru.gigplayer.backing"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Informal device builds were v1–v3; this is the first numbered release.
+        versionCode 4
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -27,6 +28,28 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+// Name APKs pback-player-<versionName>.apk (matches GitHub Releases asset rule).
+def renameApk = { String buildType ->
+    def versionName = android.defaultConfig.versionName
+    def dir = file("${project.buildDir}/outputs/apk/${buildType}")
+    if (!dir.exists()) return
+    dir.listFiles()?.findAll { it.name.endsWith('.apk') && !it.name.startsWith('pback-player-') }?.each { apk ->
+        def target = new File(dir, "pback-player-${versionName}.apk")
+        if (target.exists()) target.delete()
+        apk.renameTo(target)
+        logger.lifecycle("Renamed APK -> ${target.name}")
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'assembleDebug') {
+        task.doLast { renameApk('debug') }
+    }
+    if (task.name == 'assembleRelease') {
+        task.doLast { renameApk('release') }
     }
 }
 

@@ -1,0 +1,23 @@
+/** Single place to retarget update checks / download URLs. */
+export const UPDATE_REPO = {
+  owner: 'khmarenko-tech',
+  name: 'Pback-player',
+} as const
+
+/** Must stay in sync with android/app/build.gradle versionName. */
+export const APP_VERSION = '1.1.0'
+
+export const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000
+export const MAX_APK_BYTES = 80 * 1024 * 1024
+
+export function latestReleaseApiUrl(): string {
+  return `https://api.github.com/repos/${UPDATE_REPO.owner}/${UPDATE_REPO.name}/releases/latest`
+}
+
+export function expectedApkName(version: string): string {
+  return `pback-player-${version}.apk`
+}
+
+export function expectedApkUrl(version: string): string {
+  return `https://github.com/${UPDATE_REPO.owner}/${UPDATE_REPO.name}/releases/download/v${version}/${expectedApkName(version)}`
+}

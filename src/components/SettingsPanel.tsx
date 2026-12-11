@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_PAD_COUNT, MIN_PAD_COUNT, clampPadCount } from '../layout/padLayout'
 import { exportBundle, importBundle } from '../storage/exportImport'
 import { useApp } from '../store/AppContext'
+import { useUpdate } from '../update/UpdateContext'
 
 export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const {
@@ -18,8 +19,26 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
     reload,
     setBusy,
   } = useApp()
+  const {
+    currentVersion,
+    checking,
+    info: updateInfo,
+    check: checkUpdates,
+    token,
+    tokenLoaded,
+    setToken,
+    clearToken,
+  } = useUpdate()
   const fileRef = useRef<HTMLInputElement>(null)
   const [newName, setNewName] = useState('')
+  const [tokenDraft, setTokenDraft] = useState('')
+  const [tokenSavedHint, setTokenSavedHint] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open || !tokenLoaded) return
+    setTokenDraft(token)
+    setTokenSavedHint(null)
+  }, [open, token, tokenLoaded])
 
   const active = setlists.find((s) => s.id === activeSetlistId)
   const padCount = active?.padCount ?? 12
@@ -215,6 +234,61 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               Добавить
             </button>
           </div>
+        </section>
+
+        <section>
+          <h3>О приложении</h3>
+          <p className="hint">Версия {currentVersion}</p>
+          <label className="field">
+            <span>Ключ GitHub (для проверки обновлений)</span>
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={tokenDraft}
+              placeholder={token ? '•••••••• (сохранён на устройстве)' : 'github_pat_…'}
+              onChange={(e) => {
+                setTokenDraft(e.target.value)
+                setTokenSavedHint(null)
+              }}
+              onBlur={() => {
+                const next = tokenDraft.trim()
+                if (next === token) return
+                void (async () => {
+                  await setToken(next)
+                  setTokenSavedHint(next ? 'Ключ сохранён на этом устройстве' : null)
+                })()
+              }}
+            />
+          </label>
+          <div className="field-row">
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={!token && !tokenDraft.trim()}
+              onClick={() => {
+                setTokenDraft('')
+                setTokenSavedHint(null)
+                void clearToken()
+              }}
+            >
+              Очистить ключ
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={checking}
+              onClick={() => checkUpdates(true)}
+            >
+              {checking ? 'Проверка…' : 'Проверить обновления'}
+            </button>
+          </div>
+          <p className="hint">
+            Ключ хранится только на телефоне, не попадает в экспорт и никуда не отправляется,
+            кроме api.github.com. Нужен fine-grained PAT с Contents: Read для Pback-player.
+          </p>
+          {tokenSavedHint && <p className="hint">{tokenSavedHint}</p>}
+          {updateInfo && <p className="hint hint--warn">{updateInfo}</p>}
         </section>
 
         <section>

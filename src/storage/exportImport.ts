@@ -42,6 +42,7 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 export async function exportBundle(
   activeSetlistId: string | null,
 ): Promise<Blob> {
+  // Intentionally does not read meta.githubUpdateToken (or any other secrets).
   const global = await getGlobalSettings()
   const setlists = await loadSetlists()
   const songs = await loadAllSongs()
