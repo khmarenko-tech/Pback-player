@@ -42,6 +42,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(DownloadsSaverPlugin.class);
+        registerPlugin(FolderAccessPlugin.class);
         registerGithubUpdaterIfPresent();
         super.onCreate(savedInstanceState);
         tryEnableEdgeToEdge();

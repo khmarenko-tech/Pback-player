@@ -71,10 +71,14 @@ export function TrackList() {
     <div className="track-list" ref={listRef} role="list">
       {Array.from({ length: slotCount }, (_, i) => {
         const song = bySlot.get(i)
+        const missing = Boolean(
+          song && (song.audioMissing || (song.audioFileName && !song.audioBlobId)),
+        )
+        const playable = Boolean(song?.audioBlobId && !song.audioMissing)
         const isPlaying = Boolean(song && song.id === playingId)
         const isNext = highlightPad === i && !isPlaying
         const cached =
-          song?.audioBlobId != null
+          playable && song?.audioBlobId != null
             ? audioEngine.getCachedDuration(song.audioBlobId)
             : null
         const duration =
@@ -91,7 +95,8 @@ export function TrackList() {
             }}
             className={[
               'track-row',
-              song?.audioBlobId ? 'track-row--filled' : 'track-row--empty',
+              playable ? 'track-row--filled' : 'track-row--empty',
+              missing ? 'track-row--missing' : '',
               isPlaying ? 'track-row--playing' : '',
               isNext ? 'track-row--next' : '',
             ]
@@ -120,8 +125,14 @@ export function TrackList() {
             <span className="track-row__num">{i + 1}</span>
             <span className="track-row__body">
               <span className="track-row__title">
-                {song?.name?.trim() || (song?.audioBlobId ? 'Без названия' : 'Пусто')}
+                {song?.name?.trim()
+                  || (playable ? 'Без названия' : missing ? song?.audioFileName || 'Без файла' : 'Пусто')}
               </span>
+              {missing && (
+                <span className="track-row__hint">
+                  Файл не найден — удерживайте, чтобы выбрать
+                </span>
+              )}
               {(isPlaying || isNext) && (
                 <span
                   className={

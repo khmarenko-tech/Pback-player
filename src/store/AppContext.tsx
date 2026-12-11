@@ -61,6 +61,8 @@ type AppActions = {
   stop: () => void
   reload: () => Promise<void>
   setBusy: (msg: string | null) => void
+  /** Merge updated songs into state (e.g. after folder relink). */
+  patchSongs: (updated: SongSettings[]) => void
 }
 
 const Ctx = createContext<(AppState & AppActions) | null>(null)
@@ -274,6 +276,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ...next,
             audioBlobId: blobId,
             audioFileName: file.name,
+            audioByteSize: file.size,
+            audioMissing: false,
           }
         }
         if (!next.name.trim()) {
@@ -336,12 +340,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   )
 
   const startSong = useCallback(async (song: SongSettings) => {
-    if (!song.audioBlobId) return
+    if (!song.audioBlobId || song.audioMissing) return
     try {
       // Resume audio context on the same user-gesture turn when possible
       await audioEngine.ensureRunning()
       const blob = await loadAudioBlob(song.audioBlobId)
       if (!blob) throw new Error('Файл не найден')
+      // File/Blob.arrayBuffer() — no 48 MB backup limit; large WAVs are fine here.
       const buffer = await audioEngine.getBuffer(
         song.audioBlobId,
         await blob.arrayBuffer(),
@@ -358,7 +363,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const triggerPad = useCallback(
     async (padIndex: number) => {
       const song = songsByPad.get(padIndex)
-      if (!song?.audioBlobId) {
+      if (!song?.audioBlobId || song.audioMissing) {
         openEditor(padIndex)
         return
       }
@@ -390,6 +395,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const stop = useCallback(() => {
     audioEngine.stop()
+  }, [])
+
+  const patchSongs = useCallback((updated: SongSettings[]) => {
+    if (updated.length === 0) return
+    const map = new Map(updated.map((s) => [s.id, s]))
+    setSongs((prev) => prev.map((s) => map.get(s.id) ?? s))
   }, [])
 
   if (!global) {
@@ -424,6 +435,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     stop,
     reload,
     setBusy,
+    patchSongs,
   }
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

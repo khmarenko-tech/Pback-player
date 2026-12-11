@@ -39,6 +39,13 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.3)
+
+```
+• Резервная копия без встроенного аудио (маленький JSON) + привязка файлов из папки
+• Исправлен импорт больших бэкапов (лимит 48 МБ касался только старых бэкапов с base64)
+```
+
 ## Что нового (1.6.1)
 
 ```
@@ -70,7 +77,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.1` |
-| versionCode | `12` |
-| APK (RuStore) | `playback-player-1.6.1-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.1-rustore.aab` |
+| versionName | `1.6.3` |
+| versionCode | `14` |
+| APK (RuStore) | `playback-player-1.6.3-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.3-rustore.aab` |

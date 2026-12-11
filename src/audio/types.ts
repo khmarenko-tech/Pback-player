@@ -5,8 +5,15 @@ export type SongSettings = {
   /** Optional label only — not used for playback */
   bpm?: number
   audioFileName?: string
+  /** Original file size in bytes (for backup relink matching). */
+  audioByteSize?: number
   /** Key into IndexedDB blob store */
   audioBlobId?: string
+  /**
+   * True after a metadata-only (v3) import until the user relinks or re-picks the file.
+   * Cleared when audio is saved again.
+   */
+  audioMissing?: boolean
   /** Decoded duration in seconds, if known */
   durationSec?: number
   padIndex: number

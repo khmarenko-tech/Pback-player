@@ -3,11 +3,13 @@ import { Capacitor } from '@capacitor/core'
 import { useMemo, useRef, useState } from 'react'
 import { UPDATES_ENABLED } from '../distribution'
 import { MAX_PAD_COUNT, MIN_PAD_COUNT, clampPadCount } from '../layout/padLayout'
+import { canUseFolderAccess } from '../native/folderAccess'
 import {
   exportAndSaveToDownloads,
   exportAndShare,
   importBundle,
 } from '../storage/exportImport'
+import { relinkAudioFromFolder } from '../storage/relinkAudio'
 import { useApp } from '../store/AppContext'
 import { useUpdate } from '../update/UpdateContext'
 
@@ -34,6 +36,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
     setPadCount,
     reload,
     setBusy,
+    patchSongs,
   } = useApp()
   const {
     currentVersion,
@@ -100,15 +103,65 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
     }
   }
 
+  const runRelink = async () => {
+    setBusy('Выбор папки…')
+    const result = await relinkAudioFromFolder((p) => setBusy(p.label))
+    patchSongs(result.updatedSongs)
+    await reload()
+    showBusy(setBusy, `Найдено ${result.found} из ${result.needed}`, 3500)
+  }
+
+  const onRelink = async () => {
+    if (backupBusy) return
+    setBackupBusy(true)
+    try {
+      await runRelink()
+    } catch (e) {
+      showBusy(
+        setBusy,
+        e instanceof Error ? `Ошибка привязки: ${e.message}` : 'Ошибка привязки',
+        4000,
+      )
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
   const onImport = async (file: File) => {
     if (backupBusy) return
     setBackupBusy(true)
     setBusy('Импорт…')
     try {
-      await importBundle(file, (p) => setBusy(p.label))
+      const result = await importBundle(file, (p) => setBusy(p.label))
       await reload()
+      if (result.needsRelink && canUseFolderAccess()) {
+        setBusy(
+          `Импорт настроек: привяжите файлы (${result.missingAudioCount}). Выберите папку…`,
+        )
+        try {
+          await runRelink()
+        } catch (e) {
+          showBusy(
+            setBusy,
+            e instanceof Error
+              ? `Импорт есть, привязка не удалась: ${e.message}`
+              : 'Импорт есть, привязка отменена',
+            4500,
+          )
+        }
+        onClose()
+        return
+      }
       onClose()
-      showBusy(setBusy, 'Импорт выполнен: сетлисты и аудио восстановлены')
+      if (result.needsRelink) {
+        showBusy(
+          setBusy,
+          `Импорт выполнен. Не хватает файлов: ${result.missingAudioCount}. Удерживайте слот или «Найти файлы в папке».`,
+          4500,
+        )
+      } else {
+        showBusy(setBusy, 'Импорт выполнен')
+      }
     } catch (e) {
       showBusy(
         setBusy,
@@ -336,8 +389,9 @@ vite / vitest / typescript и прочие инструменты сборки �
         <section>
           <h3>Резервная копия</h3>
           <p className="hint">
-            Перед удалением приложения сделайте экспорт. На Android откроется окно
-            «Поделиться» — сохраните файл в Загрузки, Диск или отправьте себе.
+            Экспорт сохраняет только настройки и сетлисты (без аудио, файл маленький).
+            После импорта на новом устройстве привяжите папку с минусовками по именам
+            файлов.
           </p>
           <div className="field-row field-row--wrap">
             <button
@@ -366,6 +420,16 @@ vite / vitest / typescript и прочие инструменты сборки �
             >
               Импорт
             </button>
+            {canUseFolderAccess() && (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={backupBusy}
+                onClick={() => void onRelink()}
+              >
+                Найти файлы в папке
+              </button>
+            )}
             <input
               ref={fileRef}
               type="file"

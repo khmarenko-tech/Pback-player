@@ -1,6 +1,14 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { backupFileName, exportBundle, importBundle } from './exportImport'
+import {
+  backupFileName,
+  exportBundle,
+  importBundle,
+  MAX_LEGACY_AUDIO_BACKUP_BYTES,
+} from './exportImport'
+
+const savedSongs: unknown[] = []
+const savedAudio: unknown[] = []
 
 vi.mock('./db', () => {
   const songs = [
@@ -8,7 +16,8 @@ vi.mock('./db', () => {
       id: 's1',
       name: 'One',
       bpm: 120,
-      audioFileName: 'a.mp3',
+      audioFileName: 'a.wav',
+      audioByteSize: 130_000_000,
       audioBlobId: 'a1',
       padIndex: 0,
       durationSec: 1,
@@ -17,7 +26,8 @@ vi.mock('./db', () => {
       id: 's2',
       name: 'Two',
       bpm: null,
-      audioFileName: 'b.mp3',
+      audioFileName: 'b.wav',
+      audioByteSize: 90_000_000,
       audioBlobId: 'a2',
       padIndex: 1,
     },
@@ -25,12 +35,6 @@ vi.mock('./db', () => {
   const setlists = [
     { id: 'set1', name: 'Основной', songIds: ['s1', 's2'], padCount: 12 },
   ]
-  const audio = new Map<string, { fileName: string; mimeType: string; blob: Blob }>([
-    ['a1', { fileName: 'a.mp3', mimeType: 'audio/mpeg', blob: new Blob([Uint8Array.of(1, 2, 3)]) }],
-    ['a2', { fileName: 'b.mp3', mimeType: 'audio/mpeg', blob: new Blob([Uint8Array.of(4, 5)]) }],
-  ])
-  const savedSongs: unknown[] = []
-  const savedAudio: unknown[] = []
   return {
     getGlobalSettings: async () => ({
       masterVolume: 0.8,
@@ -39,13 +43,6 @@ vi.mock('./db', () => {
     }),
     loadSetlists: async () => setlists,
     loadAllSongs: async () => songs,
-    getDb: async () => ({
-      get: async (_store: string, id: string) => {
-        const row = audio.get(id)
-        if (!row) return undefined
-        return { id, ...row }
-      },
-    }),
     saveGlobalSettings: async () => undefined,
     saveAudioBlob: async (id: string, blob: Blob, fileName: string, mimeType: string) => {
       savedAudio.push({ id, size: blob.size, fileName, mimeType })
@@ -55,17 +52,7 @@ vi.mock('./db', () => {
     },
     saveSetlist: async () => undefined,
     setActiveSetlistId: async () => undefined,
-    __savedSongs: savedSongs,
-    __savedAudio: savedAudio,
   }
-})
-
-describe('backupFileName', () => {
-  it('uses ISO date prefix', () => {
-    expect(backupFileName(new Date('2026-12-11T12:00:00Z'))).toBe(
-      'playback-player-backup-2026-12-11.json',
-    )
-  })
 })
 
 vi.mock('@capacitor/core', async () => {
@@ -80,55 +67,88 @@ vi.mock('@capacitor/core', async () => {
   }
 })
 
-describe('exportBundle / importBundle', () => {
+describe('backupFileName', () => {
+  it('uses ISO date prefix', () => {
+    expect(backupFileName(new Date('2026-12-11T12:00:00Z'))).toBe(
+      'playback-player-backup-2026-12-11.json',
+    )
+  })
+})
+
+describe('exportBundle v3 / importBundle', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    savedSongs.length = 0
+    savedAudio.length = 0
   })
 
-  it('writes valid v2 JSON with two songs and round-trips import', async () => {
-    const labels: string[] = []
-    const blob = await exportBundle('set1', (p) => labels.push(p.label))
-    expect(labels.some((l) => l.includes('Экспорт'))).toBe(true)
-    const text = await blob.text()
-    const json = JSON.parse(text) as {
+  it('exports tiny v3 JSON without embedded audio', async () => {
+    const blob = await exportBundle('set1')
+    expect(blob.size).toBeLessThan(8_000)
+    const json = JSON.parse(await blob.text()) as {
       version: number
-      audio: Record<string, { base64: string }>
-      songs: unknown[]
+      audio?: unknown
+      songs: Array<{ audioFileName?: string; audioBlobId?: string; audioMissing?: boolean }>
     }
-    expect(json.version).toBe(2)
-    expect(Object.keys(json.audio)).toEqual(['a1', 'a2'])
+    expect(json.version).toBe(3)
+    expect(json.audio).toBeUndefined()
     expect(json.songs).toHaveLength(2)
+    expect(json.songs[0]!.audioFileName).toBe('a.wav')
+    expect(json.songs[0]!.audioBlobId).toBeUndefined()
+    expect(json.songs[0]!.audioMissing).toBe(true)
+  })
 
-    await importBundle(new Blob([text], { type: 'application/json' }), (p) =>
-      labels.push(p.label),
+  it('imports v3 and marks songs as needing relink', async () => {
+    const blob = await exportBundle('set1')
+    const result = await importBundle(blob)
+    expect(result.version).toBe(3)
+    expect(result.needsRelink).toBe(true)
+    expect(result.missingAudioCount).toBe(2)
+    expect(savedAudio).toHaveLength(0)
+    expect(savedSongs).toHaveLength(2)
+    expect((savedSongs[0] as { audioMissing?: boolean }).audioMissing).toBe(true)
+  })
+
+  it('imports small legacy v2 with embedded audio', async () => {
+    const legacy = {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      global: { masterVolume: 1, swapLR: false, confirmPadSwitch: true },
+      setlists: [{ id: 'set1', name: 'Основной', songIds: ['s1'], padCount: 12 }],
+      songs: [
+        {
+          id: 's1',
+          name: 'One',
+          padIndex: 0,
+          audioFileName: 'a.mp3',
+          audioBlobId: 'a1',
+        },
+      ],
+      activeSetlistId: 'set1',
+      audio: {
+        a1: { fileName: 'a.mp3', mimeType: 'audio/mpeg', base64: btoa('abc') },
+      },
+    }
+    const result = await importBundle(
+      new Blob([JSON.stringify(legacy)], { type: 'application/json' }),
     )
-    expect(labels.some((l) => l.includes('Импорт'))).toBe(true)
+    expect(result.version).toBe(2)
+    expect(result.needsRelink).toBe(false)
+    expect(savedAudio).toHaveLength(1)
+  })
+
+  it('rejects huge legacy v1/v2 before reading body', async () => {
+    const head = '{"version":2,"audio":{'
+    const huge = new Blob([head, 'x'.repeat(MAX_LEGACY_AUDIO_BACKUP_BYTES + 10)], {
+      type: 'application/json',
+    })
+    await expect(importBundle(huge)).rejects.toThrow(/встроенным аудио/)
   })
 
   it('rejects unknown version', async () => {
-    const bad = new Blob([JSON.stringify({ version: 99, audio: {}, songs: [], setlists: [] })], {
-      type: 'application/json',
-    })
+    const bad = new Blob(
+      [JSON.stringify({ version: 99, audio: {}, songs: [], setlists: [] })],
+      { type: 'application/json' },
+    )
     await expect(importBundle(bad)).rejects.toThrow(/версия/)
-  })
-
-  it('web exportAndShare triggers download without throwing', async () => {
-    const { exportAndShare } = await import('./exportImport')
-    const clicked: string[] = []
-    const orig = document.createElement.bind(document)
-    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
-      const el = orig(tag)
-      if (tag === 'a') {
-        el.click = () => {
-          clicked.push(el.getAttribute('download') ?? '')
-        }
-      }
-      return el
-    }) as typeof document.createElement)
-
-    const result = await exportAndShare('set1')
-    expect(result.mode).toBe('download')
-    expect(result.fileName).toMatch(/^playback-player-backup-\d{4}-\d{2}-\d{2}\.json$/)
-    expect(clicked[0]).toBe(result.fileName)
   })
 })

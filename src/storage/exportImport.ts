@@ -4,7 +4,6 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { Share } from '@capacitor/share'
 import type { GlobalSettings, Setlist, SongSettings } from '../audio/types'
 import {
-  getDb,
   getGlobalSettings,
   loadAllSongs,
   loadSetlists,
@@ -15,6 +14,7 @@ import {
   setActiveSetlistId,
 } from './db'
 
+/** Legacy backups (v1/v2) may embed base64 audio. v3 never does. */
 export type ExportBundle = {
   version: number
   exportedAt: string
@@ -22,7 +22,8 @@ export type ExportBundle = {
   setlists: Setlist[]
   songs: SongSettings[]
   activeSetlistId: string | null
-  audio: Record<string, { fileName: string; mimeType: string; base64: string }>
+  /** Only present on legacy v1/v2 backups. */
+  audio?: Record<string, { fileName: string; mimeType: string; base64: string }>
 }
 
 export type BackupProgress = {
@@ -43,187 +44,81 @@ type DownloadsSaverPlugin = {
 const DownloadsSaver = registerPlugin<DownloadsSaverPlugin>('DownloadsSaver')
 
 const BACKUP_DIR = Directory.Cache
-const APPEND_CHARS = 256 * 1024
-/** Soft limit for in-memory JSON.parse of legacy whole-file imports. */
-const MAX_IN_MEMORY_IMPORT_BYTES = 48 * 1024 * 1024
+
+/**
+ * Soft limit only for legacy v1/v2 backups that embed audio as base64.
+ * This is what produced the «максимальный размер файла 48 МБ» toast in 1.6.2 —
+ * it never applied to normal track picking (File → IndexedDB Blob).
+ */
+export const MAX_LEGACY_AUDIO_BACKUP_BYTES = 48 * 1024 * 1024
 
 export function backupFileName(date = new Date()): string {
   return `playback-player-backup-${date.toISOString().slice(0, 10)}.json`
-}
-
-/** Encode blob to base64 and yield chunks so callers never hold the full string if they stream. */
-async function* blobToBase64Chunks(
-  blob: Blob,
-  chunkBytes = APPEND_CHARS,
-): AsyncGenerator<string> {
-  const buf = await blob.arrayBuffer()
-  const bytes = new Uint8Array(buf)
-  // btoa needs binary string slices whose length is multiple of 3 for clean concat,
-  // except the final chunk.
-  const rawChunk = Math.max(3, Math.floor(chunkBytes / 4) * 3)
-  for (let i = 0; i < bytes.length; i += rawChunk) {
-    const slice = bytes.subarray(i, Math.min(i + rawChunk, bytes.length))
-    let binary = ''
-    const step = 0x8000
-    for (let j = 0; j < slice.length; j += step) {
-      binary += String.fromCharCode(...slice.subarray(j, Math.min(j + step, slice.length)))
-    }
-    yield btoa(binary)
-  }
-}
-
-function base64ToBlob(base64: string, mimeType: string): Blob {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return new Blob([bytes], { type: mimeType })
 }
 
 function jsonStringifySafe(value: unknown): string {
   return JSON.stringify(value)
 }
 
-async function collectAudioEntries(
-  songs: SongSettings[],
-  onProgress?: (p: BackupProgress) => void,
-): Promise<Array<{ id: string; fileName: string; mimeType: string; blob: Blob }>> {
-  const db = await getDb()
-  const entries: Array<{ id: string; fileName: string; mimeType: string; blob: Blob }> = []
-  const withAudio = songs.filter((s) => s.audioBlobId)
-  let i = 0
-  for (const song of withAudio) {
-    i += 1
-    const id = song.audioBlobId!
-    onProgress?.({
-      phase: 'export',
-      current: i,
-      total: Math.max(withAudio.length, 1),
-      label: `Экспорт… ${i}/${withAudio.length || 1}`,
-    })
-    const row = await db.get('audio', id)
-    if (!row) continue
-    entries.push({ id, fileName: row.fileName, mimeType: row.mimeType, blob: row.blob })
+function songMetaForExport(song: SongSettings): SongSettings {
+  return {
+    id: song.id,
+    name: song.name,
+    bpm: song.bpm,
+    padIndex: song.padIndex,
+    durationSec: song.durationSec,
+    audioFileName: song.audioFileName,
+    audioByteSize: song.audioByteSize,
+    audioBlobId: undefined,
+    audioMissing: Boolean(song.audioFileName),
   }
-  return entries
 }
 
-/** Build a v2 JSON backup as Blob parts (web) — one song base64 at a time. */
+/** Build a small v3 metadata-only backup (no audio bytes). */
 export async function exportBundle(
   activeSetlistId: string | null,
   onProgress?: (p: BackupProgress) => void,
 ): Promise<Blob> {
+  onProgress?.({ phase: 'export', current: 0, total: 1, label: 'Экспорт…' })
   const global = await getGlobalSettings()
   const setlists = await loadSetlists()
   const songs = await loadAllSongs()
-  const entries = await collectAudioEntries(songs, onProgress)
-
-  const parts: BlobPart[] = []
-  parts.push(
-    `{"version":2,"exportedAt":${jsonStringifySafe(new Date().toISOString())},` +
-      `"global":${jsonStringifySafe(global)},` +
-      `"setlists":${jsonStringifySafe(setlists)},` +
-      `"songs":${jsonStringifySafe(songs)},` +
-      `"activeSetlistId":${jsonStringifySafe(activeSetlistId)},` +
-      `"audio":{`,
-  )
-
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]
-    onProgress?.({
-      phase: 'export',
-      current: i + 1,
-      total: Math.max(entries.length, 1),
-      label: `Экспорт… ${i + 1}/${entries.length || 1}`,
-    })
-    if (i > 0) parts.push(',')
-    parts.push(
-      `${jsonStringifySafe(e.id)}:{"fileName":${jsonStringifySafe(e.fileName)},` +
-        `"mimeType":${jsonStringifySafe(e.mimeType)},"base64":"`,
-    )
-    for await (const chunk of blobToBase64Chunks(e.blob)) {
-      parts.push(chunk)
-    }
-    parts.push('"}')
+  const bundle: ExportBundle = {
+    version: 3,
+    exportedAt: new Date().toISOString(),
+    global,
+    setlists,
+    songs: songs.map(songMetaForExport),
+    activeSetlistId,
   }
-
-  parts.push('}}')
-  return new Blob(parts, { type: 'application/json' })
+  onProgress?.({ phase: 'export', current: 1, total: 1, label: 'Экспорт… готово' })
+  return new Blob([jsonStringifySafe(bundle)], { type: 'application/json' })
 }
 
-async function writeUtf8(path: string, data: string, append: boolean): Promise<void> {
-  if (append) {
-    await Filesystem.appendFile({
-      path,
-      directory: BACKUP_DIR,
-      data,
-      encoding: Encoding.UTF8,
-    })
-  } else {
-    await Filesystem.writeFile({
-      path,
-      directory: BACKUP_DIR,
-      data,
-      encoding: Encoding.UTF8,
-    })
-  }
+async function writeUtf8(path: string, data: string): Promise<void> {
+  await Filesystem.writeFile({
+    path,
+    directory: BACKUP_DIR,
+    data,
+    encoding: Encoding.UTF8,
+  })
 }
 
-async function appendUtf8InPieces(path: string, data: string): Promise<void> {
-  for (let i = 0; i < data.length; i += APPEND_CHARS) {
-    await writeUtf8(path, data.slice(i, i + APPEND_CHARS), true)
-  }
-}
-
-/** Native: write backup to Cache in chunks, return file URI for Share / Downloads. */
+/** Native: write tiny v3 JSON to Cache for Share / Downloads. */
 export async function writeBackupFileNative(
   activeSetlistId: string | null,
   onProgress?: (p: BackupProgress) => void,
 ): Promise<{ fileName: string; path: string; uri: string }> {
   const fileName = backupFileName()
   const path = `backups/${fileName}`
-
   try {
     await Filesystem.mkdir({ path: 'backups', directory: BACKUP_DIR, recursive: true })
   } catch {
-    // already exists
+    /* exists */
   }
-
-  const global = await getGlobalSettings()
-  const setlists = await loadSetlists()
-  const songs = await loadAllSongs()
-  const entries = await collectAudioEntries(songs, onProgress)
-
-  const header =
-    `{"version":2,"exportedAt":${jsonStringifySafe(new Date().toISOString())},` +
-    `"global":${jsonStringifySafe(global)},` +
-    `"setlists":${jsonStringifySafe(setlists)},` +
-    `"songs":${jsonStringifySafe(songs)},` +
-    `"activeSetlistId":${jsonStringifySafe(activeSetlistId)},` +
-    `"audio":{`
-
-  await writeUtf8(path, header, false)
-
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]
-    onProgress?.({
-      phase: 'export',
-      current: i + 1,
-      total: Math.max(entries.length, 1),
-      label: `Экспорт… ${i + 1}/${entries.length || 1}`,
-    })
-    let piece = i > 0 ? ',' : ''
-    piece +=
-      `${jsonStringifySafe(e.id)}:{"fileName":${jsonStringifySafe(e.fileName)},` +
-      `"mimeType":${jsonStringifySafe(e.mimeType)},"base64":"`
-    await appendUtf8InPieces(path, piece)
-    for await (const chunk of blobToBase64Chunks(e.blob)) {
-      await appendUtf8InPieces(path, chunk)
-    }
-    await appendUtf8InPieces(path, '"}')
-  }
-
-  await appendUtf8InPieces(path, '}}')
-
+  const blob = await exportBundle(activeSetlistId, onProgress)
+  const text = await blob.text()
+  await writeUtf8(path, text)
   const { uri } = await Filesystem.getUri({ path, directory: BACKUP_DIR })
   return { fileName, path, uri }
 }
@@ -238,10 +133,7 @@ export async function shareBackupFile(uri: string, fileName: string): Promise<vo
     })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
-    // User dismissed the sheet — file is already written to cache.
-    if (/cancel|dismiss|abort|отмен/i.test(msg)) {
-      return
-    }
+    if (/cancel|dismiss|abort|отмен/i.test(msg)) return
     throw e
   }
 }
@@ -258,7 +150,6 @@ export async function saveBackupToDownloads(
   return result.uri
 }
 
-/** Trigger browser download (PWA / desktop). */
 export function downloadBlobInBrowser(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -301,6 +192,13 @@ export async function exportAndSaveToDownloads(
   return { fileName: written.fileName, uri }
 }
 
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new Blob([bytes], { type: mimeType })
+}
+
 function normalizeGlobal(global: ExportBundle['global'] | undefined): GlobalSettings {
   return {
     masterVolume: typeof global?.masterVolume === 'number' ? global.masterVolume : 1,
@@ -310,18 +208,27 @@ function normalizeGlobal(global: ExportBundle['global'] | undefined): GlobalSett
   }
 }
 
+export type ImportResult = {
+  version: number
+  needsRelink: boolean
+  songCount: number
+  missingAudioCount: number
+}
+
 async function applyBundle(
   bundle: ExportBundle,
   onProgress?: (p: BackupProgress) => void,
-): Promise<void> {
-  if (bundle.version !== 1 && bundle.version !== 2) {
+): Promise<ImportResult> {
+  if (bundle.version !== 1 && bundle.version !== 2 && bundle.version !== 3) {
     throw new Error('Неизвестная версия файла')
   }
 
   await saveGlobalSettings(normalizeGlobal(bundle.global))
 
-  const audioEntries = Object.entries(bundle.audio ?? {})
-  const total = Math.max(audioEntries.length + (bundle.songs?.length ?? 0), 1)
+  const legacyAudio = bundle.version < 3 ? bundle.audio ?? {} : {}
+  const audioEntries = Object.entries(legacyAudio)
+  const songs = bundle.songs ?? []
+  const total = Math.max(audioEntries.length + songs.length, 1)
   let step = 0
 
   for (const [id, a] of audioEntries) {
@@ -335,7 +242,8 @@ async function applyBundle(
     await saveAudioBlob(id, base64ToBlob(a.base64, a.mimeType), a.fileName, a.mimeType)
   }
 
-  for (const song of bundle.songs ?? []) {
+  let missingAudioCount = 0
+  for (const song of songs) {
     step += 1
     onProgress?.({
       phase: 'import',
@@ -343,46 +251,50 @@ async function applyBundle(
       total,
       label: `Импорт… ${step}/${total}`,
     })
+
+    const hasLegacyBlob =
+      Boolean(song.audioBlobId) && Boolean(legacyAudio[song.audioBlobId!])
+    const audioFileName = song.audioFileName
+    const needsFile = Boolean(audioFileName) && !hasLegacyBlob
+    if (needsFile) missingAudioCount += 1
+
     await saveSong({
       id: song.id,
       name: song.name,
       bpm: song.bpm,
-      audioFileName: song.audioFileName,
-      audioBlobId: song.audioBlobId,
+      audioFileName,
+      audioByteSize: typeof song.audioByteSize === 'number' ? song.audioByteSize : undefined,
+      audioBlobId: hasLegacyBlob ? song.audioBlobId : undefined,
+      audioMissing: needsFile,
       durationSec: typeof song.durationSec === 'number' ? song.durationSec : undefined,
       padIndex: song.padIndex,
     })
   }
+
   for (const setlist of bundle.setlists ?? []) {
     await saveSetlist(setlist)
   }
   if (bundle.activeSetlistId) {
     await setActiveSetlistId(bundle.activeSetlistId)
   }
+
+  return {
+    version: bundle.version,
+    needsRelink: missingAudioCount > 0,
+    songCount: songs.length,
+    missingAudioCount,
+  }
 }
 
-/**
- * Import a v1/v2 JSON backup. Large files: prefer streaming read via File.stream()
- * into a growing string only up to MAX_IN_MEMORY_IMPORT_BYTES; otherwise error with
- * a clear Russian message (chunked export still produces standard JSON).
- */
-export async function importBundle(
-  file: File | Blob,
-  onProgress?: (p: BackupProgress) => void,
-): Promise<void> {
-  onProgress?.({ phase: 'import', current: 0, total: 1, label: 'Импорт… чтение файла' })
+async function peekBackupVersion(file: Blob): Promise<number | null> {
+  const head = await file.slice(0, 4096).text()
+  const m = head.match(/"version"\s*:\s*(\d+)/)
+  return m ? Number(m[1]) : null
+}
 
-  const size = 'size' in file ? file.size : undefined
-  if (typeof size === 'number' && size > MAX_IN_MEMORY_IMPORT_BYTES) {
-    throw new Error(
-      `Файл слишком большой для импорта (${Math.round(size / (1024 * 1024))} МБ). ` +
-        `Максимум ~${Math.round(MAX_IN_MEMORY_IMPORT_BYTES / (1024 * 1024))} МБ за раз.`,
-    )
-  }
-
-  let text: string
-  if (typeof (file as Blob).stream === 'function') {
-    const reader = (file as Blob).stream().getReader()
+async function readAllText(file: Blob): Promise<string> {
+  if (typeof file.stream === 'function') {
+    const reader = file.stream().getReader()
     const chunks: Uint8Array[] = []
     let total = 0
     for (;;) {
@@ -390,11 +302,6 @@ export async function importBundle(
       if (done) break
       if (!value) continue
       total += value.byteLength
-      if (total > MAX_IN_MEMORY_IMPORT_BYTES) {
-        throw new Error(
-          `Файл слишком большой для импорта (больше ${Math.round(MAX_IN_MEMORY_IMPORT_BYTES / (1024 * 1024))} МБ).`,
-        )
-      }
       chunks.push(value)
     }
     const merged = new Uint8Array(total)
@@ -403,9 +310,41 @@ export async function importBundle(
       merged.set(c, offset)
       offset += c.byteLength
     }
-    text = new TextDecoder('utf-8').decode(merged)
-  } else {
-    text = await file.text()
+    return new TextDecoder('utf-8').decode(merged)
+  }
+  return file.text()
+}
+
+/**
+ * Import v3 (metadata) or legacy v1/v2 (may include embedded audio).
+ * The 48 MB cap applies only when the JSON embeds audio (v1/v2).
+ */
+export async function importBundle(
+  file: File | Blob,
+  onProgress?: (p: BackupProgress) => void,
+): Promise<ImportResult> {
+  onProgress?.({ phase: 'import', current: 0, total: 1, label: 'Импорт… чтение файла' })
+
+  const size = 'size' in file ? file.size : 0
+  const peeked = await peekBackupVersion(file)
+
+  if (peeked === 1 || peeked === 2) {
+    if (size > MAX_LEGACY_AUDIO_BACKUP_BYTES) {
+      throw new Error(
+        `Старый бэкап с встроенным аудио слишком большой (${Math.round(size / (1024 * 1024))} МБ). ` +
+          `Лимит ~${Math.round(MAX_LEGACY_AUDIO_BACKUP_BYTES / (1024 * 1024))} МБ. ` +
+          `Сделайте новый экспорт в 1.6.3+ (только настройки) и привяжите файлы папкой.`,
+      )
+    }
+  }
+
+  let text: string
+  try {
+    text = await readAllText(file)
+  } catch (e) {
+    throw new Error(
+      e instanceof Error ? e.message : 'Не удалось прочитать файл резервной копии',
+    )
   }
 
   let bundle: ExportBundle
@@ -414,8 +353,7 @@ export async function importBundle(
   } catch {
     throw new Error('Файл повреждён или это не резервная копия Playback-player')
   }
-
-  // Drop raw text ASAP
   text = ''
-  await applyBundle(bundle, onProgress)
+
+  return applyBundle(bundle, onProgress)
 }
