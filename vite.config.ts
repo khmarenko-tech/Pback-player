@@ -10,8 +10,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Гиг-плеер',
-        short_name: 'Гиг-плеер',
+        name: 'Playback-player',
+        short_name: 'Playback-player',
         description: 'Плеер минусовок с кликом для живых выступлений',
         theme_color: '#0b0c0e',
         background_color: '#0b0c0e',

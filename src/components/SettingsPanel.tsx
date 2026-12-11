@@ -48,7 +48,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `gig-player-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = `playback-player-backup-${new Date().toISOString().slice(0, 10)}.json`
       a.click()
       URL.revokeObjectURL(url)
     } finally {
@@ -228,7 +228,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
 
         <section>
           <h3>О приложении</h3>
-          <p className="hint">Версия {currentVersion}</p>
+          <p className="hint">Playback-player · версия {currentVersion}</p>
           <p className="hint">© 2026 khmarenko-tech. Все права защищены.</p>
           <button
             type="button"
@@ -249,7 +249,7 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
           </button>
           {showLicenses && (
             <pre className="update-notes license-notes">
-              {`Проприетарный код Гиг-плеера — см. LICENSE.
+              {`Проприетарный код Playback-player — см. LICENSE.
 Ниже — уведомления о сторонних зависимостях (их лицензии
 требуют указания авторства). Полный список: THIRD_PARTY_NOTICES.md
 в репозитории.

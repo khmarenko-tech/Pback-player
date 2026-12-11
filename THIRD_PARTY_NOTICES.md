@@ -1,9 +1,9 @@
 # Third-party notices / Уведомления о стороннем ПО
 
-Gig Player / Pback-player proprietary code is **not** open source. See `LICENSE`.
+Playback-player / Pback-player proprietary code is **not** open source. See `LICENSE`.
 The following third-party packages are used; their licenses require attribution.
 
-Проприетарный код Гиг-плеера не является open source (см. `LICENSE`).
+Проприетарный код Playback-player не является open source (см. `LICENSE`).
 Ниже — зависимости production и их лицензии. Полные тексты — в `node_modules/*/LICENSE*`.
 
 ## Direct dependencies (package.json)

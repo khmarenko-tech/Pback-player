@@ -4,7 +4,17 @@ import type { GlobalSettings } from './types'
 
 export type EngineStatus =
   | { state: 'idle' }
-  | { state: 'playing'; songId: string; startedAt: number; endsAt: number }
+  | {
+      state: 'playing'
+      songId: string
+      /** AudioContext time when the current BufferSource started */
+      startedAt: number
+      /** Absolute AudioContext end time for the current segment */
+      endsAt: number
+      /** Offset into the buffer (seconds) at startedAt */
+      offset: number
+      duration: number
+    }
   | { state: 'error'; message: string }
 
 export type EngineListener = (status: EngineStatus) => void
@@ -28,6 +38,8 @@ export class AudioEngine {
   private swapLR = false
   private masterVol = 1
   private source: AudioBufferSourceNode | null = null
+  private currentBuffer: AudioBuffer | null = null
+  private currentSongId: string | null = null
   private endTimer: ReturnType<typeof setTimeout> | null = null
   private status: EngineStatus = { state: 'idle' }
   private listeners = new Set<EngineListener>()
@@ -37,7 +49,6 @@ export class AudioEngine {
     if (!this.ctx) {
       this.ctx = new AudioContext({
         latencyHint: 'interactive',
-        // Prefer native device rate; do not force mono
       })
       this.buildGraph(this.ctx)
     }
@@ -52,12 +63,10 @@ export class AudioEngine {
     this.master.gain.value = this.masterVol
     this.master.connect(ctx.destination)
 
-    // Direct path: buffer → directGain → master (preserves interleaved stereo)
     this.directGain = ctx.createGain()
     this.directGain.gain.value = 1
     this.directGain.connect(this.master)
 
-    // Swap matrix path: splitter → 4 gains → merger → master
     this.splitter = ctx.createChannelSplitter(2)
     this.merger = ctx.createChannelMerger(2)
     this.lToL = ctx.createGain()
@@ -114,31 +123,27 @@ export class AudioEngine {
     return this.status
   }
 
+  /** Current playback position in seconds (0 when idle). Safe to poll often. */
+  getPosition(): number {
+    if (this.status.state !== 'playing' || !this.ctx) return 0
+    const elapsed = this.ctx.currentTime - this.status.startedAt
+    return Math.min(this.status.duration, Math.max(0, this.status.offset + elapsed))
+  }
+
+  getDuration(): number {
+    return this.status.state === 'playing' ? this.status.duration : 0
+  }
+
   stop(): void {
-    if (this.endTimer) {
-      clearTimeout(this.endTimer)
-      this.endTimer = null
-    }
-    if (this.source) {
-      try {
-        this.source.onended = null
-        this.source.stop()
-      } catch {
-        /* already stopped */
-      }
-      try {
-        this.source.disconnect()
-      } catch {
-        /* */
-      }
-      this.source = null
-    }
+    this.clearEndTimer()
+    this.tearDownSource()
+    this.currentBuffer = null
+    this.currentSongId = null
     this.setStatus({ state: 'idle' })
   }
 
   async decodeFile(data: ArrayBuffer): Promise<AudioBuffer> {
     const ctx = await this.ensureRunning()
-    // slice() so decodeAudioData can detach the copy
     return ctx.decodeAudioData(data.slice(0))
   }
 
@@ -158,22 +163,24 @@ export class AudioEngine {
    * Start playback ASAP after a user gesture.
    * Uses direct stereo path when not swapping; matrix only when swap is on.
    */
-  async play(songId: string, buffer: AudioBuffer): Promise<void> {
+  async play(songId: string, buffer: AudioBuffer, offsetSec = 0): Promise<void> {
     const ctx = await this.ensureRunning()
-    this.stop()
+    this.clearEndTimer()
+    this.tearDownSource()
 
     if (!this.directGain || !this.splitter || !this.master) {
       throw new Error('Audio graph not ready')
     }
 
-    // Guard: we need stereo (or dual-mono); never downmix ourselves.
-    // Mono files are duplicated to both channels by the browser when
-    // connected to a stereo destination — warn via console only.
     if (buffer.numberOfChannels < 2) {
       console.warn(
         'Трек моно: клик и минус должны быть в одном стерео-файле (L/R).',
       )
     }
+
+    const duration = buffer.duration
+    const offset = Math.min(Math.max(0, offsetSec), Math.max(0, duration - 0.01))
+    const remaining = Math.max(0.01, duration - offset)
 
     const src = ctx.createBufferSource()
     src.buffer = buffer
@@ -184,36 +191,72 @@ export class AudioEngine {
     if (this.swapLR) {
       src.connect(this.splitter)
     } else {
-      // Straight stereo path — no splitter/merger in the chain
       src.connect(this.directGain)
     }
 
-    // Tiny look-ahead so the first buffer is ready; keep minimal for stage feel
     const startAt = ctx.currentTime + 0.02
-    src.start(startAt)
+    src.start(startAt, offset)
     this.source = src
+    this.currentBuffer = buffer
+    this.currentSongId = songId
 
-    const endsAt = startAt + buffer.duration
+    const endsAt = startAt + remaining
     this.setStatus({
       state: 'playing',
       songId,
       startedAt: startAt,
       endsAt,
+      offset,
+      duration,
     })
 
-    const ms = Math.max(0, (endsAt - ctx.currentTime) * 1000) + 40
     this.endTimer = setTimeout(() => {
       this.source = null
+      this.currentBuffer = null
+      this.currentSongId = null
       this.setStatus({ state: 'idle' })
-    }, ms)
+    }, Math.max(0, (endsAt - ctx.currentTime) * 1000) + 40)
 
     src.onended = () => {
       if (this.status.state === 'playing' && this.status.songId === songId) {
-        if (this.endTimer) clearTimeout(this.endTimer)
+        this.clearEndTimer()
         this.source = null
+        this.currentBuffer = null
+        this.currentSongId = null
         this.setStatus({ state: 'idle' })
       }
     }
+  }
+
+  /** Seek within the current track. No-op when idle. Does not interrupt gesture chain for audio. */
+  async seek(seconds: number): Promise<void> {
+    if (!this.currentBuffer || !this.currentSongId) return
+    const songId = this.currentSongId
+    const buffer = this.currentBuffer
+    await this.play(songId, buffer, seconds)
+  }
+
+  private clearEndTimer(): void {
+    if (this.endTimer) {
+      clearTimeout(this.endTimer)
+      this.endTimer = null
+    }
+  }
+
+  private tearDownSource(): void {
+    if (!this.source) return
+    try {
+      this.source.onended = null
+      this.source.stop()
+    } catch {
+      /* already stopped */
+    }
+    try {
+      this.source.disconnect()
+    } catch {
+      /* */
+    }
+    this.source = null
   }
 }
 

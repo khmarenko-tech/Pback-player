@@ -10,7 +10,7 @@ export function TransportBar() {
   return (
     <div className="transport">
       <div className="transport__info">
-        <div className="brand">ГИГ-ПЛЕЕР</div>
+        <div className="brand">Playback-player</div>
         <div className="transport__status">
           {playing && song ? `▶ ${song.name}` : 'Ожидание'}
         </div>

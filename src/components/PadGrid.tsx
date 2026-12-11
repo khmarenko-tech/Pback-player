@@ -1,5 +1,6 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { audioEngine } from '../audio/engine'
 import { bestPadGrid, padTypeScale } from '../layout/padLayout'
 import { useApp } from '../store/AppContext'
 
@@ -23,6 +24,26 @@ export function PadGrid() {
   )
 
   const playingId = engineStatus.state === 'playing' ? engineStatus.songId : null
+  const [playPct, setPlayPct] = useState(0)
+
+  useEffect(() => {
+    if (!playingId) {
+      setPlayPct(0)
+      return
+    }
+    let raf = 0
+    let last = 0
+    const tick = (t: number) => {
+      raf = requestAnimationFrame(tick)
+      if (t - last < 125) return
+      last = t
+      const dur = audioEngine.getDuration()
+      const pos = audioEngine.getPosition()
+      setPlayPct(dur > 0 ? Math.min(1, Math.max(0, pos / dur)) : 0)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [playingId])
 
   const hostRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState({ cols: 3, rows: 4, cellSize: 120 })
@@ -82,6 +103,11 @@ export function PadGrid() {
             ]
               .filter(Boolean)
               .join(' ')}
+            style={
+              isPlaying
+                ? ({ ['--pad-progress' as string]: `${playPct * 100}%` } as CSSProperties)
+                : undefined
+            }
             onClick={() => void triggerPad(i)}
             onContextMenu={(e) => {
               e.preventDefault()
@@ -96,6 +122,7 @@ export function PadGrid() {
               e.currentTarget.addEventListener('pointercancel', clear, { once: true })
             }}
           >
+            {isPlaying && <span className="pad__progress" aria-hidden />}
             <span className="pad__index">{i + 1}</span>
             <span className="pad__name">{song?.name || 'Пусто'}</span>
             {song?.bpm != null && <span className="pad__meta">{song.bpm} BPM</span>}

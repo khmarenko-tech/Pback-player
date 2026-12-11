@@ -5,6 +5,7 @@ import { PadGrid } from './components/PadGrid'
 import { SetlistTabs } from './components/SetlistTabs'
 import { SettingsPanel } from './components/SettingsPanel'
 import { SongEditor } from './components/SongEditor'
+import { PlaybackProgress } from './components/PlaybackProgress'
 import { TransportBar } from './components/TransportBar'
 import { UpdateDialog } from './components/UpdateDialog'
 import { useWakeLock } from './hooks/useWakeLock'
@@ -19,6 +20,7 @@ function Shell() {
   return (
     <div className="app">
       <TransportBar />
+      <PlaybackProgress />
       <SetlistTabs />
       <PadGrid />
       <footer className="app__footer">

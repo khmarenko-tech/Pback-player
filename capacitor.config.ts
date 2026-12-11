@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
   appId: 'ru.gigplayer.backing',
-  appName: 'Гиг-плеер',
+  appName: 'Playback-player',
   webDir: 'dist',
   android: {
     allowMixedContent: false,
