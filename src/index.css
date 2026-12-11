@@ -492,6 +492,11 @@ select {
   z-index: 40;
 }
 
+/* Alerts that can open while Settings is open (update / switch confirm). */
+.modal--elevated {
+  z-index: 55;
+}
+
 .modal__panel {
   width: min(560px, 100%);
   max-height: min(88dvh, 900px);

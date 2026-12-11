@@ -35,9 +35,10 @@ function Shell() {
         </div>
       </footer>
       <SongEditor />
+      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {/* Confirm / update must stack above Settings (same base z-index). */}
       <ConfirmDialog />
       <UpdateDialog />
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {busyMessage && (
         <div className="toast" role="status" aria-live="polite">
           <div className="toast__panel">{busyMessage}</div>

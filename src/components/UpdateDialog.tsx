@@ -15,7 +15,7 @@ export function UpdateDialog() {
   if (!offer) return null
 
   return (
-    <div className="modal" role="alertdialog" aria-labelledby="update-title">
+    <div className="modal modal--elevated" role="alertdialog" aria-labelledby="update-title">
       <div className="modal__panel confirm">
         <h2 id="update-title">Вышла новая версия {offer.version}</h2>
         <p>Сейчас установлена {currentVersion}.</p>
