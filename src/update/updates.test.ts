@@ -1,7 +1,12 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { describe, expect, it } from 'vitest'
-import { expectedApkName, expectedApkUrl } from './config'
-import { isNewerVersion, parseLatestRelease, releasePageUrl } from './updates'
+import { expectedApkName, expectedApkUrl, githubApiHeaders, githubUserAgent } from './config'
+import {
+  formatGithubHttpError,
+  isNewerVersion,
+  parseLatestRelease,
+  releasePageUrl,
+} from './updates'
 
 describe('isNewerVersion', () => {
   it('compares semver parts', () => {
@@ -86,5 +91,40 @@ describe('releasePageUrl', () => {
     expect(releasePageUrl('1.4.0')).toBe(
       'https://github.com/khmarenko-tech/Pback-player/releases/tag/v1.4.0',
     )
+  })
+})
+
+describe('github headers', () => {
+  it('includes versioned User-Agent and API version', () => {
+    expect(githubUserAgent()).toMatch(/^Playback-player\/\d+\.\d+\.\d+ \(Android\)$/)
+    const h = githubApiHeaders()
+    expect(h.Accept).toBe('application/vnd.github+json')
+    expect(h['X-GitHub-Api-Version']).toBe('2022-11-28')
+    expect(h['User-Agent']).toBe(githubUserAgent())
+  })
+})
+
+describe('formatGithubHttpError', () => {
+  it('explains 404', () => {
+    expect(formatGithubHttpError(404, {}, '')).toBe(
+      'Репозиторий закрыт или выпуск не найден',
+    )
+  })
+
+  it('explains rate-limit 403', () => {
+    const msg = formatGithubHttpError(
+      403,
+      { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '2000000000' },
+      '',
+    )
+    expect(msg).toContain('временно ограничил запросы')
+    expect(msg).toContain('VPN')
+    expect(msg).toContain('сброс')
+  })
+
+  it('shows GitHub message on other 403', () => {
+    expect(
+      formatGithubHttpError(403, {}, JSON.stringify({ message: 'Nope' })),
+    ).toBe('GitHub 403: Nope')
   })
 })

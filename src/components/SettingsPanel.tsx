@@ -24,7 +24,9 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
     currentVersion,
     checking,
     info: updateInfo,
+    checkFailed,
     check: checkUpdates,
+    openReleasesPage,
   } = useUpdate()
   const fileRef = useRef<HTMLInputElement>(null)
   const [newName, setNewName] = useState('')
@@ -240,6 +242,16 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             {checking ? 'Проверка…' : 'Проверить обновления'}
           </button>
           {updateInfo && <p className="hint hint--warn">{updateInfo}</p>}
+          {checkFailed && (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              style={{ marginTop: 10 }}
+              onClick={openReleasesPage}
+            >
+              Открыть страницу выпусков
+            </button>
+          )}
           <button
             type="button"
             className="btn btn--ghost"

@@ -1,11 +1,14 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import {
   APP_VERSION,
   MAX_APK_BYTES,
   UPDATE_REPO,
   expectedApkName,
   expectedApkUrl,
+  githubApiHeaders,
   latestReleaseApiUrl,
+  latestReleasesPageUrl,
 } from './config'
 
 export type UpdateOffer = {
@@ -71,14 +74,112 @@ export function parseLatestRelease(
   return null
 }
 
-async function requestLatestReleaseJson(): Promise<Response> {
-  return fetch(latestReleaseApiUrl(), {
+type GithubHttpResult = {
+  status: number
+  headers: Record<string, string>
+  body: string
+}
+
+function normalizeHeaders(
+  headers: Headers | Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!headers) return out
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    headers.forEach((value, key) => {
+      out[key.toLowerCase()] = value
+    })
+    return out
+  }
+  for (const [key, value] of Object.entries(headers)) {
+    out[key.toLowerCase()] = String(value)
+  }
+  return out
+}
+
+/**
+ * Human-readable Russian explanation of a GitHub HTTP failure.
+ * Exported for unit tests.
+ */
+export function formatGithubHttpError(
+  status: number,
+  headers: Record<string, string>,
+  body: string,
+): string {
+  const remaining = headers['x-ratelimit-remaining']
+  const reset = headers['x-ratelimit-reset']
+
+  if (status === 404) {
+    return 'Репозиторий закрыт или выпуск не найден'
+  }
+
+  if (
+    (status === 403 || status === 429) &&
+    (remaining === '0' || remaining === '0.0')
+  ) {
+    let msg =
+      'GitHub временно ограничил запросы, попробуй позже или без VPN'
+    const resetSec = Number(reset)
+    if (Number.isFinite(resetSec) && resetSec > 0) {
+      const when = new Date(resetSec * 1000)
+      const time = when.toLocaleTimeString('ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      msg += ` (сброс ~${time})`
+    }
+    return msg
+  }
+
+  let githubMessage = ''
+  try {
+    const parsed = JSON.parse(body) as { message?: string }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      githubMessage = parsed.message.trim()
+    }
+  } catch {
+    /* ignore */
+  }
+
+  if (status === 403) {
+    return githubMessage
+      ? `GitHub 403: ${githubMessage}`
+      : 'GitHub ответил 403 (доступ запрещён)'
+  }
+
+  return githubMessage
+    ? `GitHub ${status}: ${githubMessage}`
+    : `GitHub ответил кодом ${status}`
+}
+
+async function requestLatestRelease(): Promise<GithubHttpResult> {
+  const headers = githubApiHeaders()
+  // CapacitorHttp uses the native stack so User-Agent is not stripped (unlike WebView fetch).
+  if (Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.request({
+      method: 'GET',
+      url: latestReleaseApiUrl(),
+      headers,
+      responseType: 'text',
+    })
+    const body =
+      typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '')
+    return {
+      status: res.status,
+      headers: normalizeHeaders(res.headers),
+      body,
+    }
+  }
+
+  const res = await fetch(latestReleaseApiUrl(), {
     method: 'GET',
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'Playback-player',
-    },
+    headers,
   })
+  return {
+    status: res.status,
+    headers: normalizeHeaders(res.headers),
+    body: await res.text(),
+  }
 }
 
 /** Silent check — never throws. */
@@ -86,9 +187,9 @@ export async function fetchUpdateOffer(
   currentVersion: string = APP_VERSION,
 ): Promise<UpdateOffer | null> {
   try {
-    const res = await requestLatestReleaseJson()
-    if (!res.ok) return null
-    return parseLatestRelease(await res.text(), currentVersion)
+    const res = await requestLatestRelease()
+    if (res.status < 200 || res.status >= 300) return null
+    return parseLatestRelease(res.body, currentVersion)
   } catch {
     return null
   }
@@ -98,17 +199,18 @@ export async function fetchUpdateOffer(
 export async function fetchUpdateOfferStrict(
   currentVersion: string = APP_VERSION,
 ): Promise<UpdateOffer | null> {
-  const res = await requestLatestReleaseJson()
-  if (res.status === 404) {
-    throw new Error('Релиз не найден (404).')
+  const res = await requestLatestRelease()
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(formatGithubHttpError(res.status, res.headers, res.body))
   }
-  if (!res.ok) throw new Error(`GitHub ответил кодом ${res.status}`)
-  return parseLatestRelease(await res.text(), currentVersion)
+  return parseLatestRelease(res.body, currentVersion)
 }
 
 export function releasePageUrl(version: string): string {
   return `https://github.com/${UPDATE_REPO.owner}/${UPDATE_REPO.name}/releases/tag/v${version}`
 }
+
+export { latestReleasesPageUrl }
 
 export function openInBrowser(url: string): void {
   try {

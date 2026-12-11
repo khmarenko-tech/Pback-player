@@ -1,12 +1,13 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import { expectedApkName } from './config'
-import { openInBrowser, releasePageUrl, type UpdateOffer } from './updates'
+import { expectedApkName, githubUserAgent } from './config'
+import { latestReleasesPageUrl, openInBrowser, releasePageUrl, type UpdateOffer } from './updates'
 
 type ApkInstallerPlugin = {
   downloadAndInstall(options: {
     downloadUrl: string
     fileName: string
+    userAgent: string
   }): Promise<{ ok: boolean }>
   canInstallPackages(): Promise<{ allowed: boolean }>
   openInstallPermissionSettings(): Promise<void>
@@ -41,7 +42,7 @@ export async function downloadAndInstallUpdate(
       phase: 'error',
       message: 'Установка APK доступна только в Android-приложении.',
     })
-    fallback()
+    openInBrowser(latestReleasesPageUrl())
     return
   }
 
@@ -61,6 +62,7 @@ export async function downloadAndInstallUpdate(
     await ApkInstaller.downloadAndInstall({
       downloadUrl: offer.url,
       fileName: expectedApkName(offer.version),
+      userAgent: githubUserAgent(),
     })
     onProgress?.({ phase: 'done', message: 'Запущен установщик.' })
   } catch {

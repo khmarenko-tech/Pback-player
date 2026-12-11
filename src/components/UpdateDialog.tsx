@@ -2,7 +2,16 @@
 import { useUpdate } from '../update/UpdateContext'
 
 export function UpdateDialog() {
-  const { offer, later, download, installing, info, currentVersion } = useUpdate()
+  const {
+    offer,
+    later,
+    download,
+    installing,
+    info,
+    checkFailed,
+    openReleasesPage,
+    currentVersion,
+  } = useUpdate()
   if (!offer) return null
 
   return (
@@ -22,14 +31,20 @@ export function UpdateDialog() {
           <button type="button" className="btn btn--ghost" onClick={later} disabled={installing}>
             Позже
           </button>
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={download}
-            disabled={installing}
-          >
-            {installing ? 'Скачиваю…' : 'Скачать'}
-          </button>
+          {checkFailed ? (
+            <button type="button" className="btn btn--primary" onClick={openReleasesPage}>
+              Открыть страницу выпусков
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={download}
+              disabled={installing}
+            >
+              {installing ? 'Скачиваю…' : 'Скачать'}
+            </button>
+          )}
         </footer>
       </div>
     </div>

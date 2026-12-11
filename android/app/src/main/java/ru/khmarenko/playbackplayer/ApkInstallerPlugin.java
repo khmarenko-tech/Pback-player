@@ -57,6 +57,7 @@ public class ApkInstallerPlugin extends Plugin {
     public void downloadAndInstall(PluginCall call) {
         String downloadUrl = call.getString("downloadUrl");
         String fileName = call.getString("fileName");
+        String userAgent = call.getString("userAgent");
         if (downloadUrl == null || downloadUrl.isEmpty() || fileName == null || fileName.isEmpty()) {
             call.reject("Нет данных для скачивания");
             return;
@@ -65,6 +66,10 @@ public class ApkInstallerPlugin extends Plugin {
             call.reject("Некорректное имя файла");
             return;
         }
+        final String ua =
+            (userAgent != null && !userAgent.isEmpty())
+                ? userAgent
+                : "Playback-player (Android)";
 
         io.execute(() -> {
             File out = null;
@@ -73,7 +78,7 @@ public class ApkInstallerPlugin extends Plugin {
                     call.reject("Нужно разрешение на установку неизвестных приложений");
                     return;
                 }
-                out = downloadFile(downloadUrl, fileName);
+                out = downloadFile(downloadUrl, fileName, ua);
                 installApk(out);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
@@ -95,8 +100,8 @@ public class ApkInstallerPlugin extends Plugin {
         return pm.canRequestPackageInstalls();
     }
 
-    private File downloadFile(String startUrl, String fileName) throws Exception {
-        HttpURLConnection connection = openFollowingRedirects(startUrl);
+    private File downloadFile(String startUrl, String fileName, String userAgent) throws Exception {
+        HttpURLConnection connection = openFollowingRedirects(startUrl, userAgent);
         try {
             int code = connection.getResponseCode();
             if (code < 200 || code >= 300) {
@@ -134,7 +139,8 @@ public class ApkInstallerPlugin extends Plugin {
         }
     }
 
-    private HttpURLConnection openFollowingRedirects(String startUrl) throws Exception {
+    private HttpURLConnection openFollowingRedirects(String startUrl, String userAgent)
+        throws Exception {
         String current = startUrl;
         for (int hop = 0; hop < 8; hop++) {
             if (!allowedUrl(current)) {
@@ -145,8 +151,10 @@ public class ApkInstallerPlugin extends Plugin {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(20_000);
             connection.setReadTimeout(120_000);
-            connection.setRequestProperty("User-Agent", "Playback-player");
-            connection.setRequestProperty("Accept", "*/*");
+            // GitHub requires a User-Agent; keep API version headers on every hop.
+            connection.setRequestProperty("User-Agent", userAgent);
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
             int code = connection.getResponseCode();
             if (code >= 300 && code < 400) {
                 String location = connection.getHeaderField("Location");
