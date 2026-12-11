@@ -39,6 +39,12 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.1)
+
+```
+• Новая иконка приложения (play + waveform на фоне #0B1220)
+```
+
 ## Что нового (1.6.0)
 
 ```
@@ -64,7 +70,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.0` |
-| versionCode | `11` |
-| APK (RuStore) | `playback-player-1.6.0-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.0-rustore.aab` |
+| versionName | `1.6.1` |
+| versionCode | `12` |
+| APK (RuStore) | `playback-player-1.6.1-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.1-rustore.aab` |
