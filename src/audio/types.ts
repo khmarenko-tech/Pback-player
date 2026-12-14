@@ -1,7 +1,8 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 
-/** How the slot BPM was set. Manual values are never overwritten by auto-detect. */
+/** How the slot BPM / first-beat was set. Manual values are never overwritten by auto-detect. */
 export type BpmSource = 'auto' | 'manual'
+export type FirstBeatSource = 'auto' | 'manual'
 
 /**
  * `stereoFile` — play the stereo file as-is (click L / backing R from the file).
@@ -33,8 +34,14 @@ export type SongSettings = {
   /** auto = detector; manual = user typed / ×2÷2 after edit — never auto-overwrite */
   bpmSource?: BpmSource
   /**
-   * Offset of the first musical beat inside the audio file (milliseconds).
-   * Metronome phase aligns so beat 1 hits at this point in the track.
+   * Position of the first musical downbeat in the audio file (milliseconds).
+   * Count-in ends on this hit; metronome grid aligns to it.
+   */
+  firstBeatMs?: number
+  /** auto = detector; manual = user edit / tap / nudge — never auto-overwrite */
+  firstBeatSource?: FirstBeatSource
+  /**
+   * @deprecated Prefer firstBeatMs. Kept so older backups / in-memory drafts still work.
    */
   beatOffsetMs?: number
   /** Bars of metronome before the track starts (0 = none). */
@@ -133,4 +140,15 @@ export function resolveMetronomeVolume(
 
 export function formatTimeSignature(ts: TimeSignature): string {
   return `${ts.numerator}/${ts.denominator}`
+}
+
+/** Resolve first-beat position, migrating legacy beatOffsetMs when needed. */
+export function resolveFirstBeatMs(song: SongSettings): number {
+  if (typeof song.firstBeatMs === 'number' && Number.isFinite(song.firstBeatMs)) {
+    return Math.max(0, song.firstBeatMs)
+  }
+  if (typeof song.beatOffsetMs === 'number' && Number.isFinite(song.beatOffsetMs)) {
+    return Math.max(0, song.beatOffsetMs)
+  }
+  return 0
 }

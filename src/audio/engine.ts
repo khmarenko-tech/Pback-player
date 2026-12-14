@@ -1,8 +1,8 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import {
-  countInDurationSec,
   createClickBuffers,
   planMetronomeClicks,
+  planPlaybackSchedule,
 } from './metronome'
 import { gainsForSwap } from './routing'
 import type {
@@ -15,6 +15,7 @@ import {
   DEFAULT_TIME_SIGNATURE,
   resolveChannelMode,
   resolveCountInBars,
+  resolveFirstBeatMs,
   resolveMetronomeVolume,
   resolveTimeSignature,
 } from './types'
@@ -24,8 +25,10 @@ export type EngineStatus =
   | {
       state: 'playing'
       songId: string
-      /** AudioContext time when count-in / transport started */
+      /** AudioContext time when count-in / earliest transport started */
       transportStartedAt: number
+      /** Absolute time of the first musical downbeat */
+      firstBeatAt: number
       /** AudioContext time when the audio buffer actually starts */
       trackStartedAt: number
       /** Absolute AudioContext end time for the audio */
@@ -43,6 +46,9 @@ export type EngineListener = (status: EngineStatus) => void
 export type PlayOptions = {
   offsetSec?: number
   bpm?: number
+  /** First musical downbeat position in the file (ms). */
+  firstBeatMs?: number
+  /** @deprecated use firstBeatMs */
   beatOffsetMs?: number
   countInBars?: number
   timeSignature?: TimeSignature
@@ -200,7 +206,7 @@ export class AudioEngine {
     return this.status
   }
 
-  /** Position inside the audio file (0 during count-in). */
+  /** Position inside the audio file (holds at offset until audio actually starts). */
   getPosition(): number {
     if (this.status.state !== 'playing' || !this.ctx) return 0
     const now = this.ctx.currentTime
@@ -266,22 +272,27 @@ export class AudioEngine {
     }
 
     this.lastPlayOptions = { ...options }
-    const offsetSec = options.offsetSec ?? 0
+    const seekOffsetSec = options.offsetSec ?? 0
     const bpm = options.bpm && options.bpm > 0 ? options.bpm : 0
     const ts = options.timeSignature ?? DEFAULT_TIME_SIGNATURE
-    const countInBars = Math.max(0, options.countInBars ?? 0)
+    const countInBars = seekOffsetSec > 0 ? 0 : Math.max(0, options.countInBars ?? 0)
     const channelMode: ChannelMode = options.channelMode ?? 'stereoFile'
     const metroVol = Math.max(0, Math.min(1, options.metronomeVolume ?? 0.7))
-    const beatOffsetSec = Math.max(0, (options.beatOffsetMs ?? 0) / 1000)
+    const firstBeatMs = Math.max(
+      0,
+      options.firstBeatMs ?? options.beatOffsetMs ?? 0,
+    )
 
     const duration = buffer.duration
-    const offset = Math.min(Math.max(0, offsetSec), Math.max(0, duration - 0.01))
-    const remaining = Math.max(0.01, duration - offset)
-
-    const transportStart = ctx.currentTime + 0.03
-    const countInSec =
-      bpm > 0 ? countInDurationSec(bpm, countInBars, ts) : 0
-    const trackStart = transportStart + countInSec
+    const schedule = planPlaybackSchedule({
+      now: ctx.currentTime,
+      bpm,
+      timeSignature: ts,
+      countInBars,
+      firstBeatSec: firstBeatMs / 1000,
+      bufferDurationSec: duration,
+      seekOffsetSec: seekOffsetSec > 0 ? seekOffsetSec : undefined,
+    })
 
     // Metronome volume / routing
     if (this.metroGain) this.metroGain.gain.value = metroVol
@@ -291,20 +302,21 @@ export class AudioEngine {
       bpm > 0 && (countInBars > 0 || channelMode === 'monoTrackMetronome')
     if (needMetro) {
       const clicks = planMetronomeClicks({
-        startAt: transportStart,
+        countInStart: schedule.countInStart,
+        firstBeatAt: schedule.firstBeatAt,
         bpm,
         timeSignature: ts,
-        countInBars,
-        trackDurationSec: remaining,
-        beatOffsetSec: Math.max(0, beatOffsetSec - offset),
+        countInBars: schedule.countInSec > 0 ? countInBars : 0,
+        audioEndsAt: schedule.audioEndsAt,
         throughTrack: channelMode === 'monoTrackMetronome',
       })
       for (const c of clicks) {
-        const src = ctx.createBufferSource()
-        src.buffer = c.accent ? this.clickBuffers.accent : this.clickBuffers.normal
-        src.connect(this.metroGain!)
-        src.start(c.when)
-        this.metroSources.push(src)
+        if (c.when < ctx.currentTime - 0.001) continue
+        const clickSrc = ctx.createBufferSource()
+        clickSrc.buffer = c.accent ? this.clickBuffers.accent : this.clickBuffers.normal
+        clickSrc.connect(this.metroGain!)
+        clickSrc.start(c.when)
+        this.metroSources.push(clickSrc)
       }
     }
 
@@ -313,9 +325,6 @@ export class AudioEngine {
     src.buffer = buffer
 
     if (channelMode === 'monoTrackMetronome') {
-      // Sum to mono into trackMonoGain
-      const monoMerger = ctx.createChannelMerger(1)
-      // Use Offline-style: createGain per channel into mono
       if (buffer.numberOfChannels >= 2) {
         const split = ctx.createChannelSplitter(2)
         const g0 = ctx.createGain()
@@ -327,7 +336,6 @@ export class AudioEngine {
         split.connect(g1, 1)
         g0.connect(this.trackMonoGain!)
         g1.connect(this.trackMonoGain!)
-        void monoMerger
       } else {
         src.connect(this.trackMonoGain!)
       }
@@ -343,21 +351,22 @@ export class AudioEngine {
       src.connect(this.directGain)
     }
 
-    src.start(trackStart, offset)
+    src.start(schedule.audioWhen, schedule.audioOffset)
     this.source = src
     this.currentBuffer = buffer
     this.currentSongId = songId
 
-    const endsAt = trackStart + remaining
+    const transportStartedAt = Math.min(schedule.countInStart, schedule.audioWhen)
     this.setStatus({
       state: 'playing',
       songId,
-      transportStartedAt: transportStart,
-      trackStartedAt: trackStart,
-      endsAt,
-      offset,
+      transportStartedAt,
+      firstBeatAt: schedule.firstBeatAt,
+      trackStartedAt: schedule.audioWhen,
+      endsAt: schedule.audioEndsAt,
+      offset: schedule.audioOffset,
       duration,
-      countInSec,
+      countInSec: schedule.countInSec,
     })
 
     this.endTimer = setTimeout(() => {
@@ -366,7 +375,7 @@ export class AudioEngine {
       this.currentSongId = null
       this.tearDownMetro()
       this.setStatus({ state: 'idle' })
-    }, Math.max(0, (endsAt - ctx.currentTime) * 1000) + 40)
+    }, Math.max(0, (schedule.audioEndsAt - ctx.currentTime) * 1000) + 40)
 
     src.onended = () => {
       if (this.status.state === 'playing' && this.status.songId === songId) {
@@ -390,7 +399,7 @@ export class AudioEngine {
     await this.play(song.id, buffer, {
       offsetSec,
       bpm: song.bpm,
-      beatOffsetMs: song.beatOffsetMs,
+      firstBeatMs: resolveFirstBeatMs(song),
       countInBars: resolveCountInBars(song, global),
       timeSignature: resolveTimeSignature(song, global),
       channelMode: resolveChannelMode(song, global),

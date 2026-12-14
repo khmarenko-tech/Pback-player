@@ -1,16 +1,19 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { detectTempoFromAudioBuffer } from '../audio/bpmDetect'
 import { audioEngine } from '../audio/engine'
+import { beatIntervalSec } from '../audio/metronome'
 import {
   TIME_SIGNATURE_PRESETS,
   formatTimeSignature,
+  resolveFirstBeatMs,
   type ChannelMode,
   type SongSettings,
   type TimeSignature,
 } from '../audio/types'
 import { loadAudioBlob } from '../storage/db'
 import { useApp } from '../store/AppContext'
+import { FirstBeatWaveform } from './FirstBeatWaveform'
 
 export function SongEditor() {
   const { editingSong, closeEditor, saveEditedSong, clearPad, setBusy, global } = useApp()
@@ -18,13 +21,50 @@ export function SongEditor() {
   const [file, setFile] = useState<File | null>(null)
   const [detecting, setDetecting] = useState(false)
   const [customCountIn, setCustomCountIn] = useState(false)
+  const [previewBuffer, setPreviewBuffer] = useState<AudioBuffer | null>(null)
+  const [tapArmed, setTapArmed] = useState(false)
+  const tapSongId = useRef<string | null>(null)
 
   useEffect(() => {
     setDraft(editingSong)
     setFile(null)
+    setPreviewBuffer(null)
+    setTapArmed(false)
     const bars = editingSong?.countInBars
     setCustomCountIn(bars != null && bars !== 0 && bars !== 1 && bars !== 2)
   }, [editingSong])
+
+  // Load buffer for waveform when draft has audio
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      if (!draft) return
+      try {
+        if (file) {
+          await audioEngine.ensureRunning()
+          const buf = await audioEngine.decodeFile(await file.arrayBuffer())
+          if (!cancelled) setPreviewBuffer(buf)
+          return
+        }
+        if (draft.audioBlobId) {
+          const blob = await loadAudioBlob(draft.audioBlobId)
+          if (!blob) return
+          await audioEngine.ensureRunning()
+          const buf = await audioEngine.getBuffer(
+            draft.audioBlobId,
+            await blob.arrayBuffer(),
+          )
+          if (!cancelled) setPreviewBuffer(buf)
+        }
+      } catch {
+        /* ignore preview errors */
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [draft?.audioBlobId, file, draft])
 
   if (!draft) return null
 
@@ -44,44 +84,129 @@ export function SongEditor() {
     )
   }
 
+  const setFirstBeatManual = (ms: number) => {
+    const v = Math.max(0, Math.round(ms))
+    setDraft((d) =>
+      d
+        ? {
+            ...d,
+            firstBeatMs: v,
+            firstBeatSource: 'manual',
+            beatOffsetMs: v,
+          }
+        : d,
+    )
+  }
+
+  const firstBeatMs = resolveFirstBeatMs(draft)
+  const beatMs =
+    draft.bpm && draft.bpm > 0 ? beatIntervalSec(draft.bpm) * 1000 : 500
+
   const runDetect = async () => {
     if (detecting) return
     setDetecting(true)
-    setBusy('Определение BPM…')
+    setBusy('Определение BPM и первой доли…')
     try {
-      let buffer: AudioBuffer | null = null
-      if (file) {
-        await audioEngine.ensureRunning()
-        buffer = await audioEngine.decodeFile(await file.arrayBuffer())
-      } else if (draft.audioBlobId) {
-        const blob = await loadAudioBlob(draft.audioBlobId)
-        if (blob) {
+      let buffer: AudioBuffer | null = previewBuffer
+      if (!buffer) {
+        if (file) {
           await audioEngine.ensureRunning()
-          buffer = await audioEngine.getBuffer(draft.audioBlobId, await blob.arrayBuffer())
+          buffer = await audioEngine.decodeFile(await file.arrayBuffer())
+        } else if (draft.audioBlobId) {
+          const blob = await loadAudioBlob(draft.audioBlobId)
+          if (blob) {
+            await audioEngine.ensureRunning()
+            buffer = await audioEngine.getBuffer(
+              draft.audioBlobId,
+              await blob.arrayBuffer(),
+            )
+          }
         }
       }
       if (!buffer) throw new Error('Нет аудио для анализа')
-      const tempo = detectTempoFromAudioBuffer(buffer)
+      setPreviewBuffer(buffer)
+      const ts = draft.timeSignature ?? global.defaultTimeSignature
+      const tempo = detectTempoFromAudioBuffer(buffer, {
+        beatsPerBar: ts.numerator,
+      })
       if (!tempo) throw new Error('Не удалось определить BPM')
-      setDraft((d) =>
-        d
-          ? {
-              ...d,
-              bpm: tempo.bpm,
-              bpmSource: 'auto',
-              beatOffsetMs: tempo.beatOffsetMs,
-              durationSec: buffer!.duration,
-            }
-          : d,
+      setDraft((d) => {
+        if (!d) return d
+        const next: SongSettings = {
+          ...d,
+          durationSec: buffer!.duration,
+        }
+        // BPM: only overwrite when not manual
+        if (d.bpmSource !== 'manual') {
+          next.bpm = tempo.bpm
+          next.bpmSource = 'auto'
+        }
+        // First beat: only overwrite when not manual
+        if (d.firstBeatSource !== 'manual') {
+          next.firstBeatMs = tempo.firstBeatMs
+          next.firstBeatSource = 'auto'
+          next.beatOffsetMs = tempo.firstBeatMs
+        }
+        return next
+      })
+      setBusy(
+        `BPM ${tempo.bpm}, первая доля ${tempo.firstBeatMs} мс`,
       )
-      setBusy(`BPM ${tempo.bpm} (авто)`)
-      window.setTimeout(() => setBusy(null), 1800)
+      window.setTimeout(() => setBusy(null), 2000)
     } catch (e) {
-      setBusy(e instanceof Error ? e.message : 'Ошибка BPM')
+      setBusy(e instanceof Error ? e.message : 'Ошибка определения')
       window.setTimeout(() => setBusy(null), 2500)
     } finally {
       setDetecting(false)
     }
+  }
+
+  const startTapMode = async () => {
+    if (!draft.audioBlobId && !file && !previewBuffer) return
+    setBusy('Слушайте и нажмите «Это первая доля» на ударе')
+    setTapArmed(true)
+    try {
+      let buffer = previewBuffer
+      if (!buffer && file) {
+        await audioEngine.ensureRunning()
+        buffer = await audioEngine.decodeFile(await file.arrayBuffer())
+        setPreviewBuffer(buffer)
+      } else if (!buffer && draft.audioBlobId) {
+        const blob = await loadAudioBlob(draft.audioBlobId)
+        if (!blob) throw new Error('Файл не найден')
+        await audioEngine.ensureRunning()
+        buffer = await audioEngine.getBuffer(
+          draft.audioBlobId,
+          await blob.arrayBuffer(),
+        )
+        setPreviewBuffer(buffer)
+      }
+      if (!buffer) throw new Error('Нет аудио')
+      const id = draft.id
+      tapSongId.current = id
+      await audioEngine.play(id, buffer, {
+        offsetSec: 0,
+        bpm: undefined,
+        countInBars: 0,
+        channelMode: 'stereoFile',
+        firstBeatMs: 0,
+        metronomeVolume: 0,
+      })
+    } catch (e) {
+      setTapArmed(false)
+      setBusy(e instanceof Error ? e.message : 'Не удалось начать tap')
+      window.setTimeout(() => setBusy(null), 2500)
+    }
+  }
+
+  const captureTap = () => {
+    if (!tapArmed) return
+    const posMs = Math.round(audioEngine.getPosition() * 1000)
+    setFirstBeatManual(posMs)
+    audioEngine.stop()
+    setTapArmed(false)
+    setBusy(`Первая доля: ${posMs} мс (вручную)`)
+    window.setTimeout(() => setBusy(null), 1800)
   }
 
   const countInValue = draft.countInBars ?? global.defaultCountInBars
@@ -148,7 +273,7 @@ export function SongEditor() {
             disabled={detecting || (!file && !draft.audioBlobId)}
             onClick={() => void runDetect()}
           >
-            Определить BPM
+            Определить
           </button>
           <button
             type="button"
@@ -180,34 +305,101 @@ export function SongEditor() {
           </button>
         </div>
 
-        <label className="field">
-          <span>Смещение 1-й доли (мс)</span>
-          <div className="field-row">
+        <fieldset className="field">
+          <legend>
+            Первая доля
+            {draft.firstBeatSource === 'auto' ? (
+              <em className="bpm-badge"> авто</em>
+            ) : draft.firstBeatSource === 'manual' ? (
+              <em className="bpm-badge bpm-badge--manual"> вручную</em>
+            ) : null}
+          </legend>
+          <div className="field-row field-row--wrap">
             <button
               type="button"
               className="btn btn--ghost"
-              onClick={() =>
-                set('beatOffsetMs', Math.max(0, (draft.beatOffsetMs ?? 0) - 10))
-              }
+              onClick={() => setFirstBeatManual(firstBeatMs - 10)}
             >
-              −10
+              −10 мс
             </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setFirstBeatManual(firstBeatMs + 10)}
+            >
+              +10 мс
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setFirstBeatManual(firstBeatMs - beatMs)}
+            >
+              −1 доля
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => setFirstBeatManual(firstBeatMs + beatMs)}
+            >
+              +1 доля
+            </button>
+          </div>
+          <label className="field">
+            <span>
+              {firstBeatMs} мс ({(firstBeatMs / 1000).toFixed(3)} с)
+            </span>
             <input
               type="number"
               min={0}
               step={1}
-              value={draft.beatOffsetMs ?? 0}
-              onChange={(e) => set('beatOffsetMs', Math.max(0, Number(e.target.value) || 0))}
+              value={firstBeatMs}
+              onChange={(e) => setFirstBeatManual(Number(e.target.value) || 0)}
             />
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={() => set('beatOffsetMs', (draft.beatOffsetMs ?? 0) + 10)}
-            >
-              +10
-            </button>
+          </label>
+          <FirstBeatWaveform
+            buffer={previewBuffer}
+            firstBeatMs={Math.min(firstBeatMs, 15_000)}
+            onChange={setFirstBeatManual}
+            disabled={!previewBuffer}
+          />
+          <div className="field-row field-row--wrap" style={{ marginTop: 8 }}>
+            {!tapArmed ? (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={!previewBuffer && !file && !draft.audioBlobId}
+                onClick={() => void startTapMode()}
+              >
+                Tap: отметить на слух
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={captureTap}
+              >
+                Это первая доля
+              </button>
+            )}
+            {tapArmed && (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => {
+                  audioEngine.stop()
+                  setTapArmed(false)
+                  setBusy(null)
+                }}
+              >
+                Отмена tap
+              </button>
+            )}
           </div>
-        </label>
+          <p className="hint">
+            Затакт заканчивается точно на этой доле. Тишина в начале файла
+            проигрывается до удара.
+          </p>
+        </fieldset>
 
         <fieldset className="field">
           <legend>Затакт (тактов метронома)</legend>
@@ -302,7 +494,8 @@ export function SongEditor() {
 
         <p className="hint editor-note">
           Режим «Стереофайл» — как раньше: клик и минус уже в файле. Режим с метрономом
-          приложения сводит трек в моно на один канал, клик генерируется по BPM.
+          приложения сводит трек в моно на один канал, клик генерируется по BPM и
+          выравнивается на первую долю.
         </p>
 
         <footer className="modal__foot">

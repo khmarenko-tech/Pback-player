@@ -41,6 +41,14 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.5)
+
+```
+• Первая доля трека: сетка метронома и затакт выравниваются на первый удар (не на начало файла)
+• Волна первых 15 с, сдвиг ±10 мс / ±1 доля, режим Tap; ручное значение не перезаписывается
+• Резервная копия v5 (firstBeatMs); импорт старых версий с миграцией offset
+```
+
 ## Что нового (1.6.4)
 
 ```
@@ -88,7 +96,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.4` |
-| versionCode | `15` |
-| APK (RuStore) | `playback-player-1.6.4-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.4-rustore.aab` |
+| versionName | `1.6.5` |
+| versionCode | `16` |
+| APK (RuStore) | `playback-player-1.6.5-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.5-rustore.aab` |

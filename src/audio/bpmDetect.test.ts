@@ -21,10 +21,6 @@ class FakeAudioBuffer {
   getChannelData(channel: number): Float32Array {
     return this.channels[channel]!
   }
-
-  copyToChannel(source: Float32Array, channel: number, startInChannel = 0): void {
-    this.channels[channel]!.set(source, startInChannel)
-  }
 }
 
 const fakeCtx = {
@@ -41,23 +37,35 @@ describe('detectTempoFromAudioBuffer', () => {
       const buf = synthesizeClickTrack(fakeCtx, bpm, 16, { beatsPerBar: 4 })
       const result = detectTempoFromAudioBuffer(buf)
       expect(result).not.toBeNull()
-      expect(result!.bpm).toBeGreaterThanOrEqual(bpm - 1)
-      expect(result!.bpm).toBeLessThanOrEqual(bpm + 1)
-      // Reject half/double as "correct" when exact is available
       expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(1)
       expect(Math.abs(result!.bpm - bpm * 2)).toBeGreaterThan(5)
       expect(Math.abs(result!.bpm - bpm / 2)).toBeGreaterThan(5)
     },
   )
 
-  it('returns offset near first click when offsetMs is set', () => {
-    const buf = synthesizeClickTrack(fakeCtx, 120, 12, { offsetMs: 250, beatsPerBar: 4 })
-    const result = detectTempoFromAudioBuffer(buf)
-    expect(result).not.toBeNull()
-    expect(result!.bpm).toBeGreaterThanOrEqual(119)
-    expect(result!.bpm).toBeLessThanOrEqual(121)
-    // Allow generous tolerance on phase estimate
-    expect(result!.beatOffsetMs).toBeGreaterThanOrEqual(150)
-    expect(result!.beatOffsetMs).toBeLessThanOrEqual(400)
-  })
+  it.each([
+    { bpm: 90, silenceMs: 0 },
+    { bpm: 90, silenceMs: 1300 },
+    { bpm: 90, silenceMs: 4700 },
+    { bpm: 120, silenceMs: 0 },
+    { bpm: 120, silenceMs: 1300 },
+    { bpm: 120, silenceMs: 4700 },
+    { bpm: 140, silenceMs: 0 },
+    { bpm: 140, silenceMs: 1300 },
+    { bpm: 140, silenceMs: 4700 },
+  ])(
+    'detects first beat within ±15 ms at $bpm BPM with $silenceMs ms lead-in',
+    ({ bpm, silenceMs }) => {
+      const duration = Math.max(16, silenceMs / 1000 + 12)
+      const buf = synthesizeClickTrack(fakeCtx, bpm, duration, {
+        leadingSilenceMs: silenceMs,
+        beatsPerBar: 4,
+        leadingNoiseAmp: silenceMs > 0 ? 0.008 : 0,
+      })
+      const result = detectTempoFromAudioBuffer(buf, { beatsPerBar: 4 })
+      expect(result).not.toBeNull()
+      expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(1)
+      expect(Math.abs(result!.firstBeatMs - silenceMs)).toBeLessThanOrEqual(15)
+    },
+  )
 })

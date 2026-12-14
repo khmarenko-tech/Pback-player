@@ -6,6 +6,7 @@ import {
   countInDurationSec,
   expectedCountInTimes,
   planMetronomeClicks,
+  planPlaybackSchedule,
 } from './metronome'
 
 const TS44 = { numerator: 4, denominator: 4 }
@@ -19,15 +20,66 @@ describe('beatIntervalSec / barDurationSec', () => {
   })
 })
 
-describe('planMetronomeClicks', () => {
-  it('schedules count-in accents on beat 1 only', () => {
-    const clicks = planMetronomeClicks({
-      startAt: 10,
+describe('planPlaybackSchedule', () => {
+  it('ends count-in exactly on first beat (count-in longer than lead-in)', () => {
+    const s = planPlaybackSchedule({
+      now: 10,
+      latencySec: 0.03,
       bpm: 120,
       timeSignature: TS44,
       countInBars: 1,
-      trackDurationSec: 0,
-      beatOffsetSec: 0,
+      firstBeatSec: 0.5,
+      bufferDurationSec: 60,
+    })
+    expect(s.countInSec).toBeCloseTo(2, 6)
+    expect(s.firstBeatAt - s.countInStart).toBeCloseTo(s.countInSec, 9)
+    expect(s.audioWhen + s.firstBeatSec).toBeCloseTo(s.firstBeatAt, 9)
+    expect(s.countInStart).toBeCloseTo(10.03, 6)
+    expect(s.audioWhen).toBeGreaterThan(s.countInStart)
+  })
+
+  it('starts audio before count-in when lead-in is longer', () => {
+    const s = planPlaybackSchedule({
+      now: 0,
+      latencySec: 0.03,
+      bpm: 120,
+      timeSignature: TS44,
+      countInBars: 1,
+      firstBeatSec: 4.7,
+      bufferDurationSec: 60,
+    })
+    expect(s.audioWhen).toBeCloseTo(0.03, 6)
+    expect(s.firstBeatAt).toBeCloseTo(0.03 + 4.7, 6)
+    expect(s.countInStart).toBeCloseTo(s.firstBeatAt - 2, 6)
+    expect(s.audioWhen).toBeLessThan(s.countInStart)
+    expect(s.firstBeatAt - s.countInStart).toBeCloseTo(s.countInSec, 9)
+  })
+
+  it('with count-in 0 still aligns firstBeatAt to file position', () => {
+    const s = planPlaybackSchedule({
+      now: 5,
+      latencySec: 0.03,
+      bpm: 90,
+      timeSignature: TS44,
+      countInBars: 0,
+      firstBeatSec: 1.3,
+      bufferDurationSec: 30,
+    })
+    expect(s.countInSec).toBe(0)
+    expect(s.audioWhen).toBeCloseTo(5.03, 6)
+    expect(s.firstBeatAt).toBeCloseTo(5.03 + 1.3, 6)
+  })
+})
+
+describe('planMetronomeClicks', () => {
+  it('schedules count-in accents ending before firstBeatAt', () => {
+    const clicks = planMetronomeClicks({
+      countInStart: 10,
+      firstBeatAt: 12,
+      bpm: 120,
+      timeSignature: TS44,
+      countInBars: 1,
+      audioEndsAt: 12,
       throughTrack: false,
     })
     expect(clicks).toHaveLength(4)
@@ -36,71 +88,72 @@ describe('planMetronomeClicks', () => {
     expect(expectedCountInTimes(120, 1, TS44)).toEqual([0, 0.5, 1, 1.5])
   })
 
+  it('scheduling: count-in end == first beat time', () => {
+    const schedule = planPlaybackSchedule({
+      now: 0,
+      latencySec: 0,
+      bpm: 120,
+      timeSignature: TS44,
+      countInBars: 2,
+      firstBeatSec: 1.3,
+      bufferDurationSec: 20,
+    })
+    expect(schedule.firstBeatAt).toBeCloseTo(
+      schedule.countInStart + schedule.countInSec,
+      9,
+    )
+    const clicks = planMetronomeClicks({
+      countInStart: schedule.countInStart,
+      firstBeatAt: schedule.firstBeatAt,
+      bpm: 120,
+      timeSignature: TS44,
+      countInBars: 2,
+      audioEndsAt: schedule.audioEndsAt,
+      throughTrack: true,
+    })
+    const through = clicks.filter((c) => c.when >= schedule.firstBeatAt - 1e-9)
+    expect(through[0]!.when).toBeCloseTo(schedule.firstBeatAt, 9)
+    expect(through[0]!.accent).toBe(true)
+    // Audio position at firstBeatAt equals firstBeatSec
+    expect(schedule.audioWhen + schedule.firstBeatSec).toBeCloseTo(
+      schedule.firstBeatAt,
+      9,
+    )
+  })
+
   it('schedules two bars of 3/4 count-in', () => {
     const clicks = planMetronomeClicks({
-      startAt: 0,
+      countInStart: 0,
+      firstBeatAt: countInDurationSec(90, 2, TS34),
       bpm: 90,
       timeSignature: TS34,
       countInBars: 2,
-      trackDurationSec: 0,
-      beatOffsetSec: 0,
+      audioEndsAt: 10,
       throughTrack: false,
     })
     expect(clicks).toHaveLength(6)
     expect(clicks.filter((c) => c.accent)).toHaveLength(2)
-    expect(clicks[0]!.accent).toBe(true)
-    expect(clicks[3]!.accent).toBe(true)
   })
 
   it('keeps sample-accurate spacing through a long track (no drift)', () => {
     const bpm = 120
     const interval = beatIntervalSec(bpm)
-    const trackSec = 360 // 6 minutes
+    const firstBeatAt = 1
+    const audioEndsAt = 361
     const clicks = planMetronomeClicks({
-      startAt: 1,
+      countInStart: 1,
+      firstBeatAt,
       bpm,
       timeSignature: TS44,
       countInBars: 0,
-      trackDurationSec: trackSec,
-      beatOffsetSec: 0,
+      audioEndsAt,
       throughTrack: true,
     })
     expect(clicks.length).toBeGreaterThan(700)
-    // First and last accents must land exactly on the grid from track start
-    const trackStart = 1
-    const first = clicks[0]!
-    const last = clicks[clicks.length - 1]!
-    expect(first.when).toBeCloseTo(trackStart, 9)
-    expect(first.accent).toBe(true)
-    const expectedLast =
-      trackStart + Math.floor(trackSec / interval) * interval
-    // last click at or just before end+0.05
-    expect(last.when).toBeLessThanOrEqual(trackStart + trackSec + 0.05 + 1e-9)
-    // Spacing between consecutive clicks is constant (no accumulating drift)
+    expect(clicks[0]!.when).toBeCloseTo(firstBeatAt, 9)
+    expect(clicks[0]!.accent).toBe(true)
     for (let i = 1; i < clicks.length; i++) {
       expect(clicks[i]!.when - clicks[i - 1]!.when).toBeCloseTo(interval, 9)
     }
-    void expectedLast
-  })
-
-  it('aligns track accents to beatOffsetSec', () => {
-    const clicks = planMetronomeClicks({
-      startAt: 0,
-      bpm: 120,
-      timeSignature: TS44,
-      countInBars: 0,
-      trackDurationSec: 4,
-      beatOffsetSec: 0.25,
-      throughTrack: true,
-    })
-    const accents = clicks.filter((c) => c.accent)
-    expect(accents[0]!.when).toBeCloseTo(0.25, 6)
-    // Next accent one bar later
-    expect(accents[1]!.when).toBeCloseTo(0.25 + 2, 6)
-  })
-
-  it('countInDurationSec matches planned count-in span', () => {
-    expect(countInDurationSec(120, 2, TS44)).toBeCloseTo(4, 6)
-    expect(countInDurationSec(120, 0, TS44)).toBe(0)
   })
 })

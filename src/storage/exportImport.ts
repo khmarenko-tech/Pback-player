@@ -66,12 +66,20 @@ function jsonStringifySafe(value: unknown): string {
 }
 
 function songMetaForExport(song: SongSettings): SongSettings {
+  const firstBeatMs =
+    typeof song.firstBeatMs === 'number'
+      ? song.firstBeatMs
+      : typeof song.beatOffsetMs === 'number'
+        ? song.beatOffsetMs
+        : undefined
   return {
     id: song.id,
     name: song.name,
     bpm: song.bpm,
     bpmSource: song.bpmSource,
-    beatOffsetMs: song.beatOffsetMs,
+    firstBeatMs,
+    firstBeatSource: song.firstBeatSource,
+    beatOffsetMs: firstBeatMs,
     countInBars: song.countInBars,
     timeSignature: song.timeSignature,
     channelMode: song.channelMode,
@@ -85,7 +93,7 @@ function songMetaForExport(song: SongSettings): SongSettings {
   }
 }
 
-/** Build a small v4 metadata-only backup (no audio bytes; includes metronome fields). */
+/** Build a small v5 metadata-only backup (firstBeatMs + metronome fields). */
 export async function exportBundle(
   activeSetlistId: string | null,
   onProgress?: (p: BackupProgress) => void,
@@ -95,7 +103,7 @@ export async function exportBundle(
   const setlists = await loadSetlists()
   const songs = await loadAllSongs()
   const bundle: ExportBundle = {
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
     global,
     setlists,
@@ -253,7 +261,8 @@ async function applyBundle(
     bundle.version !== 1 &&
     bundle.version !== 2 &&
     bundle.version !== 3 &&
-    bundle.version !== 4
+    bundle.version !== 4 &&
+    bundle.version !== 5
   ) {
     throw new Error('Неизвестная версия файла')
   }
@@ -293,12 +302,25 @@ async function applyBundle(
     const needsFile = Boolean(audioFileName) && !hasLegacyBlob
     if (needsFile) missingAudioCount += 1
 
+    const migratedFirst =
+      typeof song.firstBeatMs === 'number'
+        ? song.firstBeatMs
+        : typeof song.beatOffsetMs === 'number'
+          ? song.beatOffsetMs
+          : undefined
     await saveSong({
       id: song.id,
       name: song.name,
       bpm: song.bpm,
       bpmSource: song.bpmSource === 'manual' || song.bpmSource === 'auto' ? song.bpmSource : undefined,
-      beatOffsetMs: typeof song.beatOffsetMs === 'number' ? song.beatOffsetMs : undefined,
+      firstBeatMs: migratedFirst,
+      firstBeatSource:
+        song.firstBeatSource === 'manual' || song.firstBeatSource === 'auto'
+          ? song.firstBeatSource
+          : migratedFirst != null
+            ? 'auto'
+            : undefined,
+      beatOffsetMs: migratedFirst,
       countInBars: typeof song.countInBars === 'number' ? song.countInBars : undefined,
       timeSignature: song.timeSignature,
       channelMode:
@@ -361,8 +383,9 @@ async function readAllText(file: Blob): Promise<string> {
 }
 
 /**
- * Import v4/v3 (metadata) or legacy v1/v2 (may include embedded audio).
+ * Import v5/v4/v3 (metadata) or legacy v1/v2 (may include embedded audio).
  * The 48 MB cap applies only when the JSON embeds audio (v1/v2).
+ * Older beatOffsetMs is migrated to firstBeatMs on import.
  */
 export async function importBundle(
   file: File | Blob,

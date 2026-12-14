@@ -297,18 +297,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
               await blob.arrayBuffer(),
             )
             next = { ...next, durationSec: buffer.duration }
-            if (file && next.bpmSource !== 'manual') {
-              const tempo = detectTempoFromAudioBuffer(buffer)
+            if (file) {
+              const beatsPerBar =
+                next.timeSignature?.numerator ??
+                global?.defaultTimeSignature?.numerator ??
+                4
+              const tempo = detectTempoFromAudioBuffer(buffer, { beatsPerBar })
               if (tempo) {
-                next = {
-                  ...next,
-                  bpm: tempo.bpm,
-                  bpmSource: 'auto',
-                  beatOffsetMs:
-                    typeof next.beatOffsetMs === 'number'
-                      ? next.beatOffsetMs
-                      : tempo.beatOffsetMs,
+                const patch: Partial<SongSettings> = {}
+                if (next.bpmSource !== 'manual') {
+                  patch.bpm = tempo.bpm
+                  patch.bpmSource = 'auto'
                 }
+                if (next.firstBeatSource !== 'manual') {
+                  patch.firstBeatMs = tempo.firstBeatMs
+                  patch.firstBeatSource = 'auto'
+                  patch.beatOffsetMs = tempo.firstBeatMs
+                }
+                next = { ...next, ...patch }
               }
             }
           }
@@ -335,7 +341,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setBusy(null)
       }
     },
-    [activeSetlist],
+    [activeSetlist, global],
   )
 
   const clearPad = useCallback(
