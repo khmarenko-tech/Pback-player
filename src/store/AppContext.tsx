@@ -12,6 +12,7 @@ import {
 import { detectTempoFromAudioBuffer } from '../audio/bpmDetect'
 import { audioEngine, type EngineStatus } from '../audio/engine'
 import {
+  DEFAULT_GLOBAL,
   createEmptySong,
   type GlobalSettings,
   type Setlist,
@@ -365,8 +366,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await blob.arrayBuffer(),
       )
       setHighlightPad(song.padIndex)
-      const g = global
-      await audioEngine.playSong(song, buffer, g)
+      await audioEngine.playSong(song, buffer, global ?? DEFAULT_GLOBAL)
     } catch (e) {
       console.error(e)
       setBusy(`Ошибка: ${e instanceof Error ? e.message : 'воспроизведение'}`)
