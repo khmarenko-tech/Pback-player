@@ -492,6 +492,22 @@ export function SongEditor() {
           />
         </label>
 
+        {mode === 'stereoFile' && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={
+                draft.metronomeDuringSong ?? global.defaultMetronomeDuringSong
+              }
+              onChange={(e) => set('metronomeDuringSong', e.target.checked)}
+            />
+            Метроном во время песни
+          </label>
+        )}
+        {mode === 'monoTrackMetronome' && (
+          <p className="hint">В этом режиме метроном всегда идёт до конца трека.</p>
+        )}
+
         <p className="hint editor-note">
           Режим «Стереофайл» — как раньше: клик и минус уже в файле. Режим с метрономом
           приложения сводит трек в моно на один канал, клик генерируется по BPM и

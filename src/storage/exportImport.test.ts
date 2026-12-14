@@ -44,6 +44,7 @@ vi.mock('./db', () => {
       defaultChannelMode: 'stereoFile',
       defaultMetronomeVolume: 0.7,
       defaultTimeSignature: { numerator: 4, denominator: 4 },
+      defaultMetronomeDuringSong: false,
     }),
     loadSetlists: async () => setlists,
     loadAllSongs: async () => songs,
@@ -79,13 +80,13 @@ describe('backupFileName', () => {
   })
 })
 
-describe('exportBundle v5 / importBundle', () => {
+describe('exportBundle v6 / importBundle', () => {
   beforeEach(() => {
     savedSongs.length = 0
     savedAudio.length = 0
   })
 
-  it('exports tiny v5 JSON without embedded audio', async () => {
+  it('exports tiny v6 JSON without embedded audio', async () => {
     const blob = await exportBundle('set1')
     expect(blob.size).toBeLessThan(8_000)
     const json = JSON.parse(await blob.text()) as {
@@ -94,7 +95,7 @@ describe('exportBundle v5 / importBundle', () => {
       global: { defaultCountInBars?: number; defaultChannelMode?: string }
       songs: Array<{ audioFileName?: string; audioBlobId?: string; audioMissing?: boolean }>
     }
-    expect(json.version).toBe(5)
+    expect(json.version).toBe(6)
     expect(json.audio).toBeUndefined()
     expect(json.global.defaultCountInBars).toBe(1)
     expect(json.global.defaultChannelMode).toBe('stereoFile')
@@ -104,10 +105,10 @@ describe('exportBundle v5 / importBundle', () => {
     expect(json.songs[0]!.audioMissing).toBe(true)
   })
 
-  it('imports v5 and marks songs as needing relink', async () => {
+  it('imports v6 and marks songs as needing relink', async () => {
     const blob = await exportBundle('set1')
     const result = await importBundle(blob)
-    expect(result.version).toBe(5)
+    expect(result.version).toBe(6)
     expect(result.needsRelink).toBe(true)
     expect(result.missingAudioCount).toBe(2)
     expect(savedAudio).toHaveLength(0)

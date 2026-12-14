@@ -84,6 +84,7 @@ function songMetaForExport(song: SongSettings): SongSettings {
     timeSignature: song.timeSignature,
     channelMode: song.channelMode,
     metronomeVolume: song.metronomeVolume,
+    metronomeDuringSong: song.metronomeDuringSong,
     padIndex: song.padIndex,
     durationSec: song.durationSec,
     audioFileName: song.audioFileName,
@@ -93,7 +94,7 @@ function songMetaForExport(song: SongSettings): SongSettings {
   }
 }
 
-/** Build a small v5 metadata-only backup (firstBeatMs + metronome fields). */
+/** Build a small v6 metadata-only backup (metronome-during-song + prior fields). */
 export async function exportBundle(
   activeSetlistId: string | null,
   onProgress?: (p: BackupProgress) => void,
@@ -103,7 +104,7 @@ export async function exportBundle(
   const setlists = await loadSetlists()
   const songs = await loadAllSongs()
   const bundle: ExportBundle = {
-    version: 5,
+    version: 6,
     exportedAt: new Date().toISOString(),
     global,
     setlists,
@@ -243,6 +244,10 @@ function normalizeGlobal(global: ExportBundle['global'] | undefined): GlobalSett
     defaultTimeSignature: global?.defaultTimeSignature ?? {
       ...DEFAULT_GLOBAL.defaultTimeSignature,
     },
+    defaultMetronomeDuringSong:
+      global?.defaultMetronomeDuringSong === undefined
+        ? DEFAULT_GLOBAL.defaultMetronomeDuringSong
+        : Boolean(global.defaultMetronomeDuringSong),
   }
 }
 
@@ -262,7 +267,8 @@ async function applyBundle(
     bundle.version !== 2 &&
     bundle.version !== 3 &&
     bundle.version !== 4 &&
-    bundle.version !== 5
+    bundle.version !== 5 &&
+    bundle.version !== 6
   ) {
     throw new Error('Неизвестная версия файла')
   }
@@ -329,6 +335,10 @@ async function applyBundle(
           : undefined,
       metronomeVolume:
         typeof song.metronomeVolume === 'number' ? song.metronomeVolume : undefined,
+      metronomeDuringSong:
+        typeof song.metronomeDuringSong === 'boolean'
+          ? song.metronomeDuringSong
+          : undefined,
       audioFileName,
       audioByteSize: typeof song.audioByteSize === 'number' ? song.audioByteSize : undefined,
       audioBlobId: hasLegacyBlob ? song.audioBlobId : undefined,
@@ -383,7 +393,7 @@ async function readAllText(file: Blob): Promise<string> {
 }
 
 /**
- * Import v5/v4/v3 (metadata) or legacy v1/v2 (may include embedded audio).
+ * Import v6…v3 (metadata) or legacy v1/v2 (may include embedded audio).
  * The 48 MB cap applies only when the JSON embeds audio (v1/v2).
  * Older beatOffsetMs is migrated to firstBeatMs on import.
  */

@@ -41,6 +41,13 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.6)
+
+```
+• Метроном больше не «глушится» при старте трека: клик и минус на раздельных каналах без общего лимитера
+• Галочка «Метроном во время песни» для режима стереофайла (в режиме минус+метроном — всегда)
+```
+
 ## Что нового (1.6.5)
 
 ```
@@ -96,7 +103,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.5` |
-| versionCode | `16` |
-| APK (RuStore) | `playback-player-1.6.5-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.5-rustore.aab` |
+| versionName | `1.6.6` |
+| versionCode | `17` |
+| APK (RuStore) | `playback-player-1.6.6-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.6-rustore.aab` |

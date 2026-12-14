@@ -51,6 +51,11 @@ export type SongSettings = {
   channelMode?: ChannelMode
   /** Built-in metronome level 0..1 (falls back to global). */
   metronomeVolume?: number
+  /**
+   * Continue built-in metronome after count-in in stereo-file mode.
+   * Ignored (always on) for monoTrackMetronome. Default: off / global.
+   */
+  metronomeDuringSong?: boolean
   audioFileName?: string
   /** Original file size in bytes (for backup relink matching). */
   audioByteSize?: number
@@ -87,6 +92,11 @@ export type GlobalSettings = {
   defaultMetronomeVolume: number
   /** Default time signature */
   defaultTimeSignature: TimeSignature
+  /**
+   * Default for stereo-file slots: keep built-in metronome after count-in.
+   * (mono+metronome mode always continues regardless.)
+   */
+  defaultMetronomeDuringSong: boolean
 }
 
 export const DEFAULT_GLOBAL: GlobalSettings = {
@@ -97,6 +107,7 @@ export const DEFAULT_GLOBAL: GlobalSettings = {
   defaultChannelMode: 'stereoFile',
   defaultMetronomeVolume: 0.7,
   defaultTimeSignature: { ...DEFAULT_TIME_SIGNATURE },
+  defaultMetronomeDuringSong: false,
 }
 
 export function createEmptySong(
@@ -136,6 +147,21 @@ export function resolveMetronomeVolume(
 ): number {
   const v = song.metronomeVolume ?? global.defaultMetronomeVolume ?? 0.7
   return Math.max(0, Math.min(1, v))
+}
+
+/**
+ * Whether the built-in metronome continues after count-in.
+ * Always true for monoTrackMetronome; otherwise song → global → false.
+ */
+export function resolveMetronomeDuringSong(
+  song: SongSettings,
+  global: GlobalSettings,
+  channelMode?: ChannelMode,
+): boolean {
+  const mode = channelMode ?? resolveChannelMode(song, global)
+  if (mode === 'monoTrackMetronome') return true
+  if (typeof song.metronomeDuringSong === 'boolean') return song.metronomeDuringSong
+  return Boolean(global.defaultMetronomeDuringSong)
 }
 
 export function formatTimeSignature(ts: TimeSignature): string {

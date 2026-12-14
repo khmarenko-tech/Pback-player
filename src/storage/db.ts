@@ -148,6 +148,10 @@ export async function getGlobalSettings(): Promise<GlobalSettings> {
         ? Math.max(0, Math.min(1, stored.defaultMetronomeVolume))
         : DEFAULT_GLOBAL.defaultMetronomeVolume,
     defaultTimeSignature: normalizeTimeSignature(stored?.defaultTimeSignature),
+    defaultMetronomeDuringSong:
+      stored?.defaultMetronomeDuringSong === undefined
+        ? DEFAULT_GLOBAL.defaultMetronomeDuringSong
+        : Boolean(stored.defaultMetronomeDuringSong),
   }
 }
 

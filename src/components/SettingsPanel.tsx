@@ -279,6 +279,20 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               }
             />
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={global.defaultMetronomeDuringSong}
+              onChange={(e) =>
+                void setGlobal({ defaultMetronomeDuringSong: e.target.checked })
+              }
+            />
+            Метроном во время песни (для режима «Стереофайл»)
+          </label>
+          <p className="hint">
+            В режиме «минус + метроном» клик всегда идёт до конца трека на полной
+            громкости. Для стереофайла — только затакт, если галочка выключена.
+          </p>
         </section>
 
         <section>
