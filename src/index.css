@@ -626,6 +626,30 @@ select {
   min-width: min(100%, 140px);
 }
 
+.bpm-badge {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--accent, #3d8bfd);
+  margin-left: 0.35em;
+}
+
+.bpm-badge--manual {
+  color: var(--muted, #8b9bb4);
+}
+
+.song-editor fieldset.field {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+  margin: 0 0 12px;
+}
+
+.song-editor fieldset.field legend {
+  padding: 0 0.35rem;
+  color: var(--muted, #8b9bb4);
+  font-size: 0.85rem;
+}
+
 .check {
   display: flex;
   align-items: center;

@@ -2,9 +2,12 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import {
   DEFAULT_GLOBAL,
+  DEFAULT_TIME_SIGNATURE,
+  type ChannelMode,
   type GlobalSettings,
   type Setlist,
   type SongSettings,
+  type TimeSignature,
 } from '../audio/types'
 
 interface PlaybackPlayerDB extends DBSchema {
@@ -60,9 +63,8 @@ export function getDb(): Promise<IDBPDatabase<PlaybackPlayerDB>> {
   return dbPromise
 }
 
-export async function loadAllSongs(): Promise<SongSettings[]> {
-  const db = await getDb()
-  return db.getAll('songs')
+export function loadAllSongs(): Promise<SongSettings[]> {
+  return getDb().then((db) => db.getAll('songs'))
 }
 
 export async function saveSong(song: SongSettings): Promise<void> {
@@ -79,9 +81,8 @@ export async function deleteSong(id: string): Promise<void> {
   }
 }
 
-export async function loadSetlists(): Promise<Setlist[]> {
-  const db = await getDb()
-  return db.getAll('setlists')
+export function loadSetlists(): Promise<Setlist[]> {
+  return getDb().then((db) => db.getAll('setlists'))
 }
 
 export async function saveSetlist(setlist: Setlist): Promise<void> {
@@ -110,10 +111,22 @@ export async function loadAudioBlob(id: string): Promise<Blob | undefined> {
   return row?.blob
 }
 
+function normalizeTimeSignature(raw: unknown): TimeSignature {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_TIME_SIGNATURE }
+  const o = raw as { numerator?: unknown; denominator?: unknown }
+  const numerator = typeof o.numerator === 'number' && o.numerator > 0 ? o.numerator : 4
+  const denominator =
+    typeof o.denominator === 'number' && o.denominator > 0 ? o.denominator : 4
+  return { numerator, denominator }
+}
+
+function normalizeChannelMode(raw: unknown): ChannelMode {
+  return raw === 'monoTrackMetronome' ? 'monoTrackMetronome' : 'stereoFile'
+}
+
 export async function getGlobalSettings(): Promise<GlobalSettings> {
   const db = await getDb()
   const stored = (await db.get('meta', 'global')) as Partial<GlobalSettings> | undefined
-  // Migrate away from old click/track volume fields if present
   return {
     ...DEFAULT_GLOBAL,
     masterVolume:
@@ -125,6 +138,16 @@ export async function getGlobalSettings(): Promise<GlobalSettings> {
       stored?.confirmPadSwitch === undefined
         ? DEFAULT_GLOBAL.confirmPadSwitch
         : Boolean(stored.confirmPadSwitch),
+    defaultCountInBars:
+      typeof stored?.defaultCountInBars === 'number'
+        ? Math.max(0, Math.min(16, Math.floor(stored.defaultCountInBars)))
+        : DEFAULT_GLOBAL.defaultCountInBars,
+    defaultChannelMode: normalizeChannelMode(stored?.defaultChannelMode),
+    defaultMetronomeVolume:
+      typeof stored?.defaultMetronomeVolume === 'number'
+        ? Math.max(0, Math.min(1, stored.defaultMetronomeVolume))
+        : DEFAULT_GLOBAL.defaultMetronomeVolume,
+    defaultTimeSignature: normalizeTimeSignature(stored?.defaultTimeSignature),
   }
 }
 

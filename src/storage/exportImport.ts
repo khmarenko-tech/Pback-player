@@ -2,7 +2,12 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { Share } from '@capacitor/share'
-import type { GlobalSettings, Setlist, SongSettings } from '../audio/types'
+import {
+  DEFAULT_GLOBAL,
+  type GlobalSettings,
+  type Setlist,
+  type SongSettings,
+} from '../audio/types'
 import {
   getGlobalSettings,
   loadAllSongs,
@@ -14,7 +19,7 @@ import {
   setActiveSetlistId,
 } from './db'
 
-/** Legacy backups (v1/v2) may embed base64 audio. v3 never does. */
+/** Legacy backups (v1/v2) may embed base64 audio. v3/v4 never do. */
 export type ExportBundle = {
   version: number
   exportedAt: string
@@ -65,6 +70,12 @@ function songMetaForExport(song: SongSettings): SongSettings {
     id: song.id,
     name: song.name,
     bpm: song.bpm,
+    bpmSource: song.bpmSource,
+    beatOffsetMs: song.beatOffsetMs,
+    countInBars: song.countInBars,
+    timeSignature: song.timeSignature,
+    channelMode: song.channelMode,
+    metronomeVolume: song.metronomeVolume,
     padIndex: song.padIndex,
     durationSec: song.durationSec,
     audioFileName: song.audioFileName,
@@ -74,7 +85,7 @@ function songMetaForExport(song: SongSettings): SongSettings {
   }
 }
 
-/** Build a small v3 metadata-only backup (no audio bytes). */
+/** Build a small v4 metadata-only backup (no audio bytes; includes metronome fields). */
 export async function exportBundle(
   activeSetlistId: string | null,
   onProgress?: (p: BackupProgress) => void,
@@ -84,7 +95,7 @@ export async function exportBundle(
   const setlists = await loadSetlists()
   const songs = await loadAllSongs()
   const bundle: ExportBundle = {
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     global,
     setlists,
@@ -104,7 +115,7 @@ async function writeUtf8(path: string, data: string): Promise<void> {
   })
 }
 
-/** Native: write tiny v3 JSON to Cache for Share / Downloads. */
+/** Native: write tiny metadata JSON to Cache for Share / Downloads. */
 export async function writeBackupFileNative(
   activeSetlistId: string | null,
   onProgress?: (p: BackupProgress) => void,
@@ -201,10 +212,29 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 
 function normalizeGlobal(global: ExportBundle['global'] | undefined): GlobalSettings {
   return {
-    masterVolume: typeof global?.masterVolume === 'number' ? global.masterVolume : 1,
+    ...DEFAULT_GLOBAL,
+    masterVolume:
+      typeof global?.masterVolume === 'number' ? global.masterVolume : DEFAULT_GLOBAL.masterVolume,
     swapLR: Boolean(global?.swapLR),
     confirmPadSwitch:
-      global?.confirmPadSwitch === undefined ? true : Boolean(global.confirmPadSwitch),
+      global?.confirmPadSwitch === undefined
+        ? DEFAULT_GLOBAL.confirmPadSwitch
+        : Boolean(global.confirmPadSwitch),
+    defaultCountInBars:
+      typeof global?.defaultCountInBars === 'number'
+        ? Math.max(0, Math.min(16, Math.floor(global.defaultCountInBars)))
+        : DEFAULT_GLOBAL.defaultCountInBars,
+    defaultChannelMode:
+      global?.defaultChannelMode === 'monoTrackMetronome'
+        ? 'monoTrackMetronome'
+        : 'stereoFile',
+    defaultMetronomeVolume:
+      typeof global?.defaultMetronomeVolume === 'number'
+        ? Math.max(0, Math.min(1, global.defaultMetronomeVolume))
+        : DEFAULT_GLOBAL.defaultMetronomeVolume,
+    defaultTimeSignature: global?.defaultTimeSignature ?? {
+      ...DEFAULT_GLOBAL.defaultTimeSignature,
+    },
   }
 }
 
@@ -219,7 +249,12 @@ async function applyBundle(
   bundle: ExportBundle,
   onProgress?: (p: BackupProgress) => void,
 ): Promise<ImportResult> {
-  if (bundle.version !== 1 && bundle.version !== 2 && bundle.version !== 3) {
+  if (
+    bundle.version !== 1 &&
+    bundle.version !== 2 &&
+    bundle.version !== 3 &&
+    bundle.version !== 4
+  ) {
     throw new Error('Неизвестная версия файла')
   }
 
@@ -262,6 +297,16 @@ async function applyBundle(
       id: song.id,
       name: song.name,
       bpm: song.bpm,
+      bpmSource: song.bpmSource === 'manual' || song.bpmSource === 'auto' ? song.bpmSource : undefined,
+      beatOffsetMs: typeof song.beatOffsetMs === 'number' ? song.beatOffsetMs : undefined,
+      countInBars: typeof song.countInBars === 'number' ? song.countInBars : undefined,
+      timeSignature: song.timeSignature,
+      channelMode:
+        song.channelMode === 'monoTrackMetronome' || song.channelMode === 'stereoFile'
+          ? song.channelMode
+          : undefined,
+      metronomeVolume:
+        typeof song.metronomeVolume === 'number' ? song.metronomeVolume : undefined,
       audioFileName,
       audioByteSize: typeof song.audioByteSize === 'number' ? song.audioByteSize : undefined,
       audioBlobId: hasLegacyBlob ? song.audioBlobId : undefined,
@@ -316,7 +361,7 @@ async function readAllText(file: Blob): Promise<string> {
 }
 
 /**
- * Import v3 (metadata) or legacy v1/v2 (may include embedded audio).
+ * Import v4/v3 (metadata) or legacy v1/v2 (may include embedded audio).
  * The 48 MB cap applies only when the JSON embeds audio (v1/v2).
  */
 export async function importBundle(

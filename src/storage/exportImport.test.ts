@@ -40,6 +40,10 @@ vi.mock('./db', () => {
       masterVolume: 0.8,
       swapLR: false,
       confirmPadSwitch: true,
+      defaultCountInBars: 1,
+      defaultChannelMode: 'stereoFile',
+      defaultMetronomeVolume: 0.7,
+      defaultTimeSignature: { numerator: 4, denominator: 4 },
     }),
     loadSetlists: async () => setlists,
     loadAllSongs: async () => songs,
@@ -75,37 +79,65 @@ describe('backupFileName', () => {
   })
 })
 
-describe('exportBundle v3 / importBundle', () => {
+describe('exportBundle v4 / importBundle', () => {
   beforeEach(() => {
     savedSongs.length = 0
     savedAudio.length = 0
   })
 
-  it('exports tiny v3 JSON without embedded audio', async () => {
+  it('exports tiny v4 JSON without embedded audio', async () => {
     const blob = await exportBundle('set1')
     expect(blob.size).toBeLessThan(8_000)
     const json = JSON.parse(await blob.text()) as {
       version: number
       audio?: unknown
+      global: { defaultCountInBars?: number; defaultChannelMode?: string }
       songs: Array<{ audioFileName?: string; audioBlobId?: string; audioMissing?: boolean }>
     }
-    expect(json.version).toBe(3)
+    expect(json.version).toBe(4)
     expect(json.audio).toBeUndefined()
+    expect(json.global.defaultCountInBars).toBe(1)
+    expect(json.global.defaultChannelMode).toBe('stereoFile')
     expect(json.songs).toHaveLength(2)
     expect(json.songs[0]!.audioFileName).toBe('a.wav')
     expect(json.songs[0]!.audioBlobId).toBeUndefined()
     expect(json.songs[0]!.audioMissing).toBe(true)
   })
 
-  it('imports v3 and marks songs as needing relink', async () => {
+  it('imports v4 and marks songs as needing relink', async () => {
     const blob = await exportBundle('set1')
     const result = await importBundle(blob)
-    expect(result.version).toBe(3)
+    expect(result.version).toBe(4)
     expect(result.needsRelink).toBe(true)
     expect(result.missingAudioCount).toBe(2)
     expect(savedAudio).toHaveLength(0)
     expect(savedSongs).toHaveLength(2)
     expect((savedSongs[0] as { audioMissing?: boolean }).audioMissing).toBe(true)
+  })
+
+  it('still imports v3 metadata backups', async () => {
+    const v3 = {
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      global: { masterVolume: 1, swapLR: false, confirmPadSwitch: true },
+      setlists: [{ id: 'set1', name: 'Основной', songIds: ['s1'], padCount: 12 }],
+      songs: [
+        {
+          id: 's1',
+          name: 'One',
+          padIndex: 0,
+          audioFileName: 'a.wav',
+          audioByteSize: 1000,
+        },
+      ],
+      activeSetlistId: 'set1',
+    }
+    const result = await importBundle(
+      new Blob([JSON.stringify(v3)], { type: 'application/json' }),
+    )
+    expect(result.version).toBe(3)
+    expect(result.needsRelink).toBe(true)
+    expect(savedSongs).toHaveLength(1)
   })
 
   it('imports small legacy v2 with embedded audio', async () => {

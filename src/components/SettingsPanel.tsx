@@ -194,7 +194,8 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
             Поменять L/R местами
           </label>
           <p className="hint">
-            По умолчанию: левый канал телефона = клик, правый = минус (как в файле).
+            Стереофайл: клик L / минус R в файле. Режим «минус + метроном»: метроном L /
+            трек R. Свап меняет каналы в обоих режимах.
           </p>
           <label className="field">
             <span>Громкость: {Math.round(global.masterVolume * 100)}%</span>
@@ -205,6 +206,77 @@ export function SettingsPanel({ open, onClose }: { open: boolean; onClose: () =>
               step={0.01}
               value={global.masterVolume}
               onChange={(e) => void setGlobal({ masterVolume: Number(e.target.value) })}
+            />
+          </label>
+        </section>
+
+        <section>
+          <h3>Метроном и затакт (по умолчанию)</h3>
+          <p className="hint">
+            Значения для слотов без своих настроек. В редакторе трека можно переопределить.
+          </p>
+          <label className="field">
+            <span>Каналы по умолчанию</span>
+            <select
+              value={global.defaultChannelMode}
+              onChange={(e) =>
+                void setGlobal({
+                  defaultChannelMode: e.target.value as
+                    | 'stereoFile'
+                    | 'monoTrackMetronome',
+                })
+              }
+            >
+              <option value="stereoFile">Стереофайл (клик в файле)</option>
+              <option value="monoTrackMetronome">Минус моно + метроном приложения</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Затакт (тактов): {global.defaultCountInBars}</span>
+            <input
+              type="range"
+              min={0}
+              max={8}
+              step={1}
+              value={global.defaultCountInBars}
+              onChange={(e) =>
+                void setGlobal({ defaultCountInBars: Number(e.target.value) })
+              }
+            />
+          </label>
+          <label className="field">
+            <span>Размер по умолчанию</span>
+            <select
+              value={`${global.defaultTimeSignature.numerator}/${global.defaultTimeSignature.denominator}`}
+              onChange={(e) => {
+                const [n, d] = e.target.value.split('/').map(Number)
+                if (n && d) {
+                  void setGlobal({
+                    defaultTimeSignature: { numerator: n, denominator: d },
+                  })
+                }
+              }}
+            >
+              <option value="4/4">4/4</option>
+              <option value="3/4">3/4</option>
+              <option value="6/8">6/8</option>
+              <option value="2/4">2/4</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>
+              Громкость метронома:{' '}
+              {Math.round(global.defaultMetronomeVolume * 100)}%
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={global.defaultMetronomeVolume}
+              onChange={(e) =>
+                void setGlobal({ defaultMetronomeVolume: Number(e.target.value) })
+              }
             />
           </label>
         </section>

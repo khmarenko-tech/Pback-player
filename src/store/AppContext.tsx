@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { detectTempoFromAudioBuffer } from '../audio/bpmDetect'
 import { audioEngine, type EngineStatus } from '../audio/engine'
 import {
   createEmptySong,
@@ -285,7 +286,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             next.audioFileName?.replace(/\.[^.]+$/, '') || `Трек ${next.padIndex + 1}`
         }
 
-        // Warm decode + remember duration for the list
+        // Warm decode + remember duration; auto-BPM only if user never set manual BPM
         if (next.audioBlobId) {
           const blob = await loadAudioBlob(next.audioBlobId)
           if (blob) {
@@ -295,6 +296,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
               await blob.arrayBuffer(),
             )
             next = { ...next, durationSec: buffer.duration }
+            if (file && next.bpmSource !== 'manual') {
+              const tempo = detectTempoFromAudioBuffer(buffer)
+              if (tempo) {
+                next = {
+                  ...next,
+                  bpm: tempo.bpm,
+                  bpmSource: 'auto',
+                  beatOffsetMs:
+                    typeof next.beatOffsetMs === 'number'
+                      ? next.beatOffsetMs
+                      : tempo.beatOffsetMs,
+                }
+              }
+            }
           }
         }
 
@@ -342,23 +357,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const startSong = useCallback(async (song: SongSettings) => {
     if (!song.audioBlobId || song.audioMissing) return
     try {
-      // Resume audio context on the same user-gesture turn when possible
       await audioEngine.ensureRunning()
       const blob = await loadAudioBlob(song.audioBlobId)
       if (!blob) throw new Error('Файл не найден')
-      // File/Blob.arrayBuffer() — no 48 MB backup limit; large WAVs are fine here.
       const buffer = await audioEngine.getBuffer(
         song.audioBlobId,
         await blob.arrayBuffer(),
       )
       setHighlightPad(song.padIndex)
-      await audioEngine.play(song.id, buffer)
+      const g = global
+      await audioEngine.playSong(song, buffer, g)
     } catch (e) {
       console.error(e)
       setBusy(`Ошибка: ${e instanceof Error ? e.message : 'воспроизведение'}`)
       setTimeout(() => setBusy(null), 2500)
     }
-  }, [])
+  }, [global])
 
   const triggerPad = useCallback(
     async (padIndex: number) => {
