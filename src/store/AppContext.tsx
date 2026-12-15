@@ -19,7 +19,9 @@ import {
   type SongSettings,
 } from '../audio/types'
 import { clampPadCount } from '../layout/padLayout'
+import { isCurrentGeneration, planAudioReplace } from '../storage/audioReplace'
 import {
+  deleteAudioBlob,
   deleteSetlist,
   deleteSong,
   ensureDefaultData,
@@ -107,6 +109,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const activeRef = useRef(activeSetlistId)
   const highlightRef = useRef(highlightPad)
   const wasPlayingRef = useRef(false)
+  /** Bumps on every save so a slower BPM detect from an older replace cannot overwrite. */
+  const saveGenerationRef = useRef(0)
 
   songsRef.current = songs
   setlistsRef.current = setlists
@@ -268,15 +272,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const saveEditedSong = useCallback(
     async (song: SongSettings, file?: File | null) => {
+      const gen = ++saveGenerationRef.current
       setBusy('Сохранение…')
       try {
         let next = { ...song }
         if (file) {
-          const blobId = next.audioBlobId ?? crypto.randomUUID()
-          await saveAudioBlob(blobId, file, file.name, file.type || 'audio/mpeg')
+          // Always a new blob id: reusing the old key left AudioBuffer cache
+          // serving the previous decode after IDB was overwritten («старый трек»).
+          const { newBlobId, previousBlobId } = planAudioReplace(next.audioBlobId)
+          audioEngine.invalidateBuffer(previousBlobId)
+          audioEngine.invalidateBuffer(newBlobId)
+          if (audioEngine.getPlayingSongId() === next.id) {
+            audioEngine.stop()
+          }
+          await saveAudioBlob(newBlobId, file, file.name, file.type || 'audio/mpeg')
+          if (previousBlobId && previousBlobId !== newBlobId) {
+            await deleteAudioBlob(previousBlobId)
+          }
           next = {
             ...next,
-            audioBlobId: blobId,
+            audioBlobId: newBlobId,
             audioFileName: file.name,
             audioByteSize: file.size,
             audioMissing: false,
@@ -292,12 +307,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const blob = await loadAudioBlob(next.audioBlobId)
           if (blob) {
             await audioEngine.ensureRunning()
+            // Ensure we never hit a stale entry for this key
+            audioEngine.invalidateBuffer(next.audioBlobId)
             const buffer = await audioEngine.getBuffer(
               next.audioBlobId,
               await blob.arrayBuffer(),
             )
+            if (!isCurrentGeneration(gen, saveGenerationRef.current)) return
             next = { ...next, durationSec: buffer.duration }
             if (file) {
+              setBusy('Определение BPM…')
               const beatsPerBar =
                 next.timeSignature?.numerator ??
                 global?.defaultTimeSignature?.numerator ??
@@ -305,6 +324,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               const tempo = await detectTempoFromAudioBufferAsync(buffer, {
                 beatsPerBar,
               })
+              if (!isCurrentGeneration(gen, saveGenerationRef.current)) return
               if (tempo) {
                 const patch: Partial<SongSettings> = {}
                 if (next.bpmSource !== 'manual') {
@@ -321,6 +341,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
           }
         }
+
+        if (!isCurrentGeneration(gen, saveGenerationRef.current)) return
 
         await saveSong(next)
 
@@ -340,7 +362,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         setEditingSong(null)
       } finally {
-        setBusy(null)
+        if (isCurrentGeneration(gen, saveGenerationRef.current)) {
+          setBusy(null)
+        }
       }
     },
     [activeSetlist, global],

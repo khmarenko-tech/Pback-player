@@ -1,4 +1,5 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
+import { audioEngine } from '../audio/engine'
 import type { SongSettings } from '../audio/types'
 import {
   canUseFolderAccess,
@@ -7,7 +8,8 @@ import {
   pickAudioFolder,
 } from '../native/folderAccess'
 import { matchSongsToFiles, songsNeedingAudio } from './audioMatch'
-import { loadAllSongs, saveAudioBlob, saveSong } from './db'
+import { planAudioReplace } from './audioReplace'
+import { deleteAudioBlob, loadAllSongs, saveAudioBlob, saveSong } from './db'
 
 export type RelinkProgress = {
   current: number
@@ -54,11 +56,17 @@ export async function relinkAudioFromFolder(
     if (!song) continue
     try {
       const loaded = await loadAudioBlobFromUri(m.file.uri, m.file.name)
-      const blobId = song.audioBlobId ?? crypto.randomUUID()
-      await saveAudioBlob(blobId, loaded.blob, loaded.fileName, loaded.mimeType)
+      // Fresh blob id + drop old decode so playback cannot keep the previous file.
+      const { newBlobId, previousBlobId } = planAudioReplace(song.audioBlobId)
+      audioEngine.invalidateBuffer(previousBlobId)
+      audioEngine.invalidateBuffer(newBlobId)
+      await saveAudioBlob(newBlobId, loaded.blob, loaded.fileName, loaded.mimeType)
+      if (previousBlobId && previousBlobId !== newBlobId) {
+        await deleteAudioBlob(previousBlobId)
+      }
       const next: SongSettings = {
         ...song,
-        audioBlobId: blobId,
+        audioBlobId: newBlobId,
         audioFileName: loaded.fileName,
         audioByteSize: loaded.size,
         audioMissing: false,

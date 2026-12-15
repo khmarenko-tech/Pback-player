@@ -111,6 +111,12 @@ export async function loadAudioBlob(id: string): Promise<Blob | undefined> {
   return row?.blob
 }
 
+/** Drop a blob row (e.g. after replacing a track with a new audioBlobId). */
+export async function deleteAudioBlob(id: string): Promise<void> {
+  const db = await getDb()
+  await db.delete('audio', id)
+}
+
 function normalizeTimeSignature(raw: unknown): TimeSignature {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_TIME_SIGNATURE }
   const o = raw as { numerator?: unknown; denominator?: unknown }

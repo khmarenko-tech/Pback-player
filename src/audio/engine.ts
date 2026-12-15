@@ -265,9 +265,24 @@ export class AudioEngine {
     return buf
   }
 
+  /** Drop a cached decode so the next getBuffer reloads from storage. */
+  invalidateBuffer(cacheKey: string | undefined | null): void {
+    if (!cacheKey) return
+    this.bufferCache.delete(cacheKey)
+  }
+
+  hasCachedBuffer(cacheKey: string): boolean {
+    return this.bufferCache.has(cacheKey)
+  }
+
   getCachedDuration(cacheKey: string): number | null {
     const buf = this.bufferCache.get(cacheKey)
     return buf ? buf.duration : null
+  }
+
+  /** Song id currently playing, if any. */
+  getPlayingSongId(): string | null {
+    return this.status.state === 'playing' ? this.status.songId : this.currentSongId
   }
 
   /**

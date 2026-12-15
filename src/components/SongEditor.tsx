@@ -33,11 +33,14 @@ export function SongEditor() {
   const checkLoopRef = useRef(false)
   const checkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const draftRef = useRef<SongSettings | null>(null)
+  /** Bumps when the picked file changes so a slow decode cannot set an old preview. */
+  const previewGenRef = useRef(0)
 
   useEffect(() => {
     setDraft(editingSong)
     setFile(null)
     setPreviewBuffer(null)
+    previewGenRef.current += 1
     setTapArmed(false)
     setChecking(false)
     checkLoopRef.current = false
@@ -59,13 +62,15 @@ export function SongEditor() {
   // Load buffer for waveform when draft has audio
   useEffect(() => {
     let cancelled = false
+    const gen = previewGenRef.current
     const load = async () => {
       if (!draft) return
       try {
         if (file) {
           await audioEngine.ensureRunning()
+          // Never use the slot cache key for an unsaved File — decode fresh.
           const buf = await audioEngine.decodeFile(await file.arrayBuffer())
-          if (!cancelled) setPreviewBuffer(buf)
+          if (!cancelled && gen === previewGenRef.current) setPreviewBuffer(buf)
           return
         }
         if (draft.audioBlobId) {
@@ -76,7 +81,7 @@ export function SongEditor() {
             draft.audioBlobId,
             await blob.arrayBuffer(),
           )
-          if (!cancelled) setPreviewBuffer(buf)
+          if (!cancelled && gen === previewGenRef.current) setPreviewBuffer(buf)
         }
       } catch {
         /* ignore preview errors */
@@ -354,7 +359,23 @@ export function SongEditor() {
           <input
             type="file"
             accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null
+              previewGenRef.current += 1
+              setPreviewBuffer(null)
+              setFile(f)
+              if (f) {
+                setDraft((d) =>
+                  d
+                    ? {
+                        ...d,
+                        audioFileName: f.name,
+                        audioByteSize: f.size,
+                      }
+                    : d,
+                )
+              }
+            }}
           />
           {(file || draft.audioFileName) && (
             <small className="hint">{file?.name || draft.audioFileName}</small>
