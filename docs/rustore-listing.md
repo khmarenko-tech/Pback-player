@@ -41,6 +41,13 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.8)
+
+```
+• «Определить» всегда применяет найденный BPM и первую долю (исправлено молчаливое игнорирование)
+• Более точное офлайн-определение BPM по нескольким окнам трека
+```
+
 ## Что нового (1.6.7)
 
 ```
@@ -110,7 +117,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.7` |
-| versionCode | `18` |
-| APK (RuStore) | `playback-player-1.6.7-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.7-rustore.aab` |
+| versionName | `1.6.8` |
+| versionCode | `19` |
+| APK (RuStore) | `playback-player-1.6.8-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.8-rustore.aab` |

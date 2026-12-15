@@ -12,22 +12,33 @@ export type TempoResult = {
   confidence: number
 }
 
-const MIN_BPM = 60
-const MAX_BPM = 200
-/** Analyze at most this many seconds to keep memory bounded on large WAVs. */
-export const ANALYZE_SECONDS = 45
+/** Hard search range for tempo candidates. */
+const MIN_BPM = 70
+const MAX_BPM = 180
+/** Soft preference band for octave / window voting. */
+const PREFER_MIN = 80
+const PREFER_MAX = 160
 
+/** Max seconds of audio to pull for analysis (bounded memory). */
+export const ANALYZE_SECONDS = 90
+/** Per-window length for multi-window autocorrelation. */
+const WINDOW_SEC = 12
 /** Downsample onset envelope to this rate for autocorrelation. */
 const ENV_HZ = 200
-
 /** RMS window for silence detection (seconds). */
 const RMS_WIN_SEC = 0.02
 
 function clampBpm(bpm: number): number {
   let v = bpm
-  while (v < MIN_BPM) v *= 2
+  while (v < MIN_BPM && v > 0) v *= 2
   while (v > MAX_BPM) v /= 2
-  return Math.round(v * 10) / 10
+  return v
+}
+
+function roundBpm(bpm: number): number {
+  const nearest = Math.round(bpm)
+  if (Math.abs(bpm - nearest) <= 0.15) return nearest
+  return Math.round(bpm * 10) / 10
 }
 
 function mixMono(buffer: AudioBuffer, startSample: number, length: number): Float32Array {
@@ -42,23 +53,42 @@ function mixMono(buffer: AudioBuffer, startSample: number, length: number): Floa
   return out
 }
 
-/** Simple onset strength: half-wave rectified spectral-flux proxy via sample diff energy. */
+/**
+ * Cheap bass emphasis (kick / low energy) before onset flux:
+ * one-pole low-pass ~150 Hz blended with full-band.
+ */
+function bassEmphasize(samples: Float32Array, sampleRate: number): Float32Array {
+  const out = new Float32Array(samples.length)
+  const rc = 1 / (2 * Math.PI * 150)
+  const dt = 1 / sampleRate
+  const a = dt / (rc + dt)
+  let lp = 0
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i]!
+    lp += a * (x - lp)
+    // 70% bass + 30% full → keep some hi-hat energy for click tracks
+    out[i] = lp * 0.7 + x * 0.3
+  }
+  return out
+}
+
+/** Onset strength: energy flux on bass-emphasized signal. */
 function onsetEnvelope(samples: Float32Array, sampleRate: number): Float32Array {
+  const bass = bassEmphasize(samples, sampleRate)
   const hop = Math.max(1, Math.round(sampleRate / ENV_HZ))
-  const n = Math.floor((samples.length - 1) / hop)
+  const n = Math.floor((bass.length - 1) / hop)
   const env = new Float32Array(Math.max(1, n))
   let prev = 0
   for (let i = 0; i < n; i++) {
     const idx = i * hop
     let e = 0
-    const w = Math.min(hop, samples.length - idx)
+    const w = Math.min(hop, bass.length - idx)
     for (let j = 0; j < w; j++) {
-      const s = samples[idx + j]!
+      const s = bass[idx + j]!
       e += s * s
     }
     e = Math.sqrt(e / w)
-    const flux = Math.max(0, e - prev)
-    env[i] = flux
+    env[i] = Math.max(0, e - prev)
     prev = e
   }
   let max = 0
@@ -101,9 +131,9 @@ function pickBestLag(
 }
 
 /**
- * Prefer the BPM candidate that isn't a half/double error.
- * On accented click tracks, AC at 2×period (half BPM) can outrank the true period;
- * if a clear peak exists near half that lag, climb to the faster tempo.
+ * Prefer the BPM candidate that isn't a half/double error, with mid-range bias.
+ * On clean pulses AC(2×period) often beats AC(period) — climb when the faster
+ * lag still has a real peak (≥40% of the slow peak).
  */
 function resolveOctave(
   bpm: number,
@@ -129,13 +159,32 @@ function resolveOctave(
     if (doubled === best || doubled > MAX_BPM) break
     const sSlow = peakStrength(lagOf(best))
     const sFast = peakStrength(lagOf(doubled))
+    // Climb aggressively when a faster-grid peak exists
     if (sFast > 0 && sFast >= sSlow * 0.4) {
       best = doubled
     } else {
       break
     }
   }
-  return best
+
+  // Final pick among octave family with soft mid-tempo preference
+  const cands = [best, clampBpm(best * 2), clampBpm(best / 2)].filter(
+    (b, i, a) => a.indexOf(b) === i && b >= MIN_BPM && b <= MAX_BPM,
+  )
+  let pick = best
+  let pickScore = -Infinity
+  for (const c of cands) {
+    const s = peakStrength(lagOf(c))
+    const prefer = c >= PREFER_MIN && c <= PREFER_MAX ? 1.08 : 1
+    // Prefer the climbed value slightly so mid-band bias can't undo it
+    const stick = c === best ? 1.05 : 1
+    const score = s * prefer * stick
+    if (score > pickScore) {
+      pickScore = score
+      pick = c
+    }
+  }
+  return pick
 }
 
 /**
@@ -169,7 +218,6 @@ export function findSilenceEndSample(
   const thr = Math.max(peak * relative, absFloor)
   for (let w = 0; w < nWin; w++) {
     if (rms[w]! >= thr) {
-      // Refine inside the window: first sample above thr*0.7 of absolute peak sample
       const base = w * win
       let localPeak = 0
       for (let i = 0; i < win && base + i < samples.length; i++) {
@@ -197,20 +245,14 @@ function collectOnsetPeaks(env: Float32Array, minStrength = 0.15): number[] {
 }
 
 /**
- * Locate the first musical downbeat:
- * 1) anchor on the first strong onset after leading silence
- * 2) refine by testing shifts of 0..beatsPerBar-1 beats so bar-1 grid
- *    best matches later onsets — but keep the chosen hit near that first onset
- *    (never jump a full bar later when an earlier strong hit exists).
+ * Locate the first musical downbeat after leading silence.
  */
 export function fitFirstBeatMs(
   env: Float32Array,
   envHz: number,
   bpm: number,
   beatsPerBar: number,
-  /** Absolute ms from file start corresponding to env[0]. */
   envOriginMs: number,
-  /** Absolute ms of silence end (file timeline). */
   silenceEndMs: number,
 ): number {
   const period = (60 / bpm) * envHz
@@ -227,7 +269,6 @@ export function fitFirstBeatMs(
   const peaks = collectOnsetPeaks(env, 0.12)
   const peaksAfter = peaks.filter((p) => p >= silenceEnv - 2)
 
-  // First strong onset after silence (or local max in a short search window)
   let firstPeak = peaksAfter[0]
   if (firstPeak == null) {
     const searchTo = Math.min(env.length, silenceEnv + Math.ceil(period * 4))
@@ -251,9 +292,6 @@ export function fitFirstBeatMs(
     return v
   }
 
-  // Among candidates firstPeak - k*period (k = 0..bpb-1) that stay at/after silence,
-  // pick the one whose bar grid (every barPeriod) best matches onset energy.
-  // Prefer earlier candidates when scores are close so we don't skip the true first hit.
   let bestIdx = firstPeak
   let bestScore = -Infinity
   for (let k = 0; k < bpb; k++) {
@@ -266,7 +304,6 @@ export function fitFirstBeatMs(
       n++
     }
     if (n > 0) score /= n
-    // Slight preference for earlier (smaller) candidates
     score += (bpb - k) * 0.02
     if (score > bestScore) {
       bestScore = score
@@ -274,7 +311,6 @@ export function fitFirstBeatMs(
     }
   }
 
-  // Fine snap to nearest peak within ±1/4 beat
   const snapRad = period * 0.25
   let snapped = bestIdx
   let snapDist = snapRad
@@ -285,19 +321,35 @@ export function fitFirstBeatMs(
       snapped = p
     }
   }
-  // Also allow snapping to the raw firstPeak if still within half a beat
-  if (Math.abs(firstPeak - bestIdx) <= period * 0.5) {
-    // Prefer the actual first onset when the chosen bar-phase candidate is the same beat
-    if (Math.abs(firstPeak - bestIdx) < period * 0.15) snapped = firstPeak
-  }
+  if (Math.abs(firstPeak - bestIdx) < period * 0.15) snapped = firstPeak
 
   const ms = envOriginMs + (snapped / envHz) * 1000
   return Math.max(0, Math.round(ms))
 }
 
+type WindowVote = { bpm: number; score: number }
+
+function analyzeWindow(
+  mono: Float32Array,
+  sampleRate: number,
+): WindowVote | null {
+  if (mono.length < sampleRate * 2) return null
+  const env = onsetEnvelope(mono, sampleRate)
+  const minLag = Math.floor((60 / MAX_BPM) * ENV_HZ)
+  const maxLag = Math.ceil((60 / MIN_BPM) * ENV_HZ)
+  const ac = autocorrelate(env, minLag, maxLag)
+  const { lag, score } = pickBestLag(ac, minLag, maxLag)
+  if (!(score > 0) || lag <= 0) return null
+  let bpm = clampBpm(60 / (lag / ENV_HZ))
+  bpm = resolveOctave(bpm, ac, ENV_HZ, minLag, maxLag)
+  const prefer =
+    bpm >= PREFER_MIN && bpm <= PREFER_MAX ? 1.1 : 1
+  return { bpm, score: score * prefer }
+}
+
 /**
  * Detect tempo and first musical downbeat from an AudioBuffer.
- * Uses a mono mix of up to ANALYZE_SECONDS; leading silence is trimmed via RMS.
+ * Uses bass-weighted onset flux + multi-window autocorrelation (start / mid / late).
  */
 export function detectTempoFromAudioBuffer(
   buffer: AudioBuffer,
@@ -307,44 +359,93 @@ export function detectTempoFromAudioBuffer(
   const total = buffer.length
   if (total < sr * 2) return null
 
-  const analyzeLen = Math.min(total, Math.floor(ANALYZE_SECONDS * sr))
-  const monoFull = mixMono(buffer, 0, analyzeLen)
-  const silenceSample = findSilenceEndSample(monoFull, sr)
+  // Silence probe on the opening stretch
+  const probeLen = Math.min(total, Math.floor(Math.min(ANALYZE_SECONDS, 30) * sr))
+  const monoProbe = mixMono(buffer, 0, probeLen)
+  const silenceSample = findSilenceEndSample(monoProbe, sr)
   const silenceEndMs = (silenceSample / sr) * 1000
 
-  // Analyze from a bit before silence end so first hit is included
+  const winSamples = Math.floor(WINDOW_SEC * sr)
+  const analyzable = Math.min(total, Math.floor(ANALYZE_SECONDS * sr))
+  // Window starts: after silence, mid of analyzable region, late region
+  const starts: number[] = []
+  const afterSilence = Math.max(0, silenceSample)
+  starts.push(afterSilence)
+  if (analyzable > winSamples * 2) {
+    starts.push(Math.floor((analyzable - winSamples) / 2))
+    starts.push(Math.max(0, analyzable - winSamples))
+  } else if (analyzable > winSamples * 1.3) {
+    starts.push(Math.max(0, analyzable - winSamples))
+  }
+
+  const votes: WindowVote[] = []
+  for (const start of starts) {
+    const len = Math.min(winSamples, total - start)
+    if (len < sr * 2) continue
+    const mono = mixMono(buffer, start, len)
+    const vote = analyzeWindow(mono, sr)
+    if (vote) votes.push(vote)
+  }
+  if (!votes.length) return null
+
+  // Cluster votes by rounded BPM; fold half/double into the preferred octave
+  const buckets = new Map<number, { weight: number; sum: number; n: number }>()
+  const foldKey = (b: number): number => {
+    let x = clampBpm(b)
+    // Climb half-tempo into the preferred band; do not force fast tempos down
+    while (x < PREFER_MIN && x * 2 <= MAX_BPM) x *= 2
+    return roundBpm(x)
+  }
+  for (const v of votes) {
+    const key = foldKey(v.bpm)
+    const cur = buckets.get(key) ?? { weight: 0, sum: 0, n: 0 }
+    cur.weight += v.score
+    cur.sum += key * v.score
+    cur.n += 1
+    buckets.set(key, cur)
+  }
+  let bestKey = foldKey(votes[0]!.bpm)
+  let bestWeight = -Infinity
+  for (const [key, b] of buckets) {
+    const prefer = key >= PREFER_MIN && key <= PREFER_MAX ? 1.08 : 1
+    const w = b.weight * prefer
+    if (w > bestWeight) {
+      bestWeight = w
+      bestKey = key
+    }
+  }
+  const winner = buckets.get(bestKey)!
+  const bpm = roundBpm(winner.sum / winner.weight)
+
+  // First-beat from the opening window (after silence)
   const leadPad = Math.floor(sr * 0.05)
-  const start = Math.max(0, silenceSample - leadPad)
-  const maxLen = Math.min(total - start, Math.floor(ANALYZE_SECONDS * sr))
-  if (maxLen < sr * 2) return null
-
-  const mono = start === 0 ? monoFull.subarray(0, maxLen) : mixMono(buffer, start, maxLen)
-  const env = onsetEnvelope(mono, sr)
-  const minLag = Math.floor((60 / MAX_BPM) * ENV_HZ)
-  const maxLag = Math.ceil((60 / MIN_BPM) * ENV_HZ)
-  const ac = autocorrelate(env, minLag, maxLag)
-  const { lag, score } = pickBestLag(ac, minLag, maxLag)
-  if (!(score > 0) || lag <= 0) return null
-
-  let bpm = clampBpm(60 / (lag / ENV_HZ))
-  bpm = resolveOctave(bpm, ac, ENV_HZ, minLag, maxLag)
-  const roundedBpm = Math.round(bpm)
+  const fbStart = Math.max(0, silenceSample - leadPad)
+  const fbLen = Math.min(total - fbStart, Math.floor(Math.min(45, ANALYZE_SECONDS) * sr))
+  if (fbLen < sr * 2) {
+    return {
+      bpm,
+      firstBeatMs: Math.max(0, Math.round(silenceEndMs)),
+      beatOffsetMs: Math.max(0, Math.round(silenceEndMs)),
+      confidence: Math.min(1, Math.max(0, bestWeight)),
+    }
+  }
+  const fbMono = mixMono(buffer, fbStart, fbLen)
+  const env = onsetEnvelope(fbMono, sr)
   const beatsPerBar = opts?.beatsPerBar ?? 4
-  const envOriginMs = (start / sr) * 1000
   const firstBeatMs = fitFirstBeatMs(
     env,
     ENV_HZ,
-    roundedBpm,
+    bpm,
     beatsPerBar,
-    envOriginMs,
+    (fbStart / sr) * 1000,
     silenceEndMs,
   )
 
   return {
-    bpm: roundedBpm,
+    bpm,
     firstBeatMs,
     beatOffsetMs: firstBeatMs,
-    confidence: Math.min(1, Math.max(0, score)),
+    confidence: Math.min(1, Math.max(0, bestWeight)),
   }
 }
 
@@ -354,12 +455,9 @@ export function synthesizeClickTrack(
   bpm: number,
   durationSec: number,
   opts?: {
-    /** Silence/noise before the first click (ms). */
     offsetMs?: number
-    /** Alias of offsetMs — leading silence before first downbeat. */
     leadingSilenceMs?: number
     beatsPerBar?: number
-    /** Add low-level noise in the leading region (and optionally throughout). */
     leadingNoiseAmp?: number
   },
 ): AudioBuffer {

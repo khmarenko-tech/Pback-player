@@ -151,33 +151,31 @@ export function SongEditor() {
       const tempo = detectTempoFromAudioBuffer(buffer, {
         beatsPerBar: ts.numerator,
       })
-      if (!tempo) throw new Error('Не удалось определить BPM')
-      setDraft((d) => {
-        if (!d) return d
-        const next: SongSettings = {
-          ...d,
-          durationSec: buffer!.duration,
-        }
-        // BPM: only overwrite when not manual
-        if (d.bpmSource !== 'manual') {
-          next.bpm = tempo.bpm
-          next.bpmSource = 'auto'
-        }
-        // First beat: only overwrite when not manual
-        if (d.firstBeatSource !== 'manual') {
-          next.firstBeatMs = tempo.firstBeatMs
-          next.firstBeatSource = 'auto'
-          next.beatOffsetMs = tempo.firstBeatMs
-        }
-        return next
-      })
-      setBusy(
-        `BPM ${tempo.bpm}, первая доля ${tempo.firstBeatMs} мс`,
+      if (!tempo) {
+        throw new Error('Не удалось определить BPM — попробуйте другой фрагмент или задайте вручную')
+      }
+      // Explicit «Определить» always applies BPM + first beat and marks source as auto
+      // (unlike silent auto-detect on file assign, which never overwrites manual).
+      setDraft((d) =>
+        d
+          ? {
+              ...d,
+              durationSec: buffer!.duration,
+              bpm: tempo.bpm,
+              bpmSource: 'auto',
+              firstBeatMs: tempo.firstBeatMs,
+              firstBeatSource: 'auto',
+              beatOffsetMs: tempo.firstBeatMs,
+            }
+          : d,
       )
-      window.setTimeout(() => setBusy(null), 2000)
+      setBusy(
+        `Применено: BPM ${tempo.bpm} (авто), первая доля ${tempo.firstBeatMs} мс`,
+      )
+      window.setTimeout(() => setBusy(null), 2800)
     } catch (e) {
-      setBusy(e instanceof Error ? e.message : 'Ошибка определения')
-      window.setTimeout(() => setBusy(null), 2500)
+      setBusy(e instanceof Error ? e.message : 'Ошибка определения BPM')
+      window.setTimeout(() => setBusy(null), 3500)
     } finally {
       setDetecting(false)
     }
@@ -384,10 +382,10 @@ export function SongEditor() {
           <button
             type="button"
             className="btn btn--ghost"
-            disabled={detecting || (!file && !draft.audioBlobId)}
+            disabled={detecting || (!file && !draft.audioBlobId && !previewBuffer)}
             onClick={() => void runDetect()}
           >
-            Определить
+            {detecting ? 'Определение…' : 'Определить'}
           </button>
           <button
             type="button"
@@ -418,6 +416,11 @@ export function SongEditor() {
             ÷2
           </button>
         </div>
+        <p className="hint">
+          «Определить» всегда ставит найденный BPM и первую долю (метка «авто»).
+          При сохранении нового файла авто-результат не затирает уже введённые
+          вручную значения.
+        </p>
 
         <fieldset className="field">
           <legend>
