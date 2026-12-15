@@ -41,6 +41,13 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.7)
+
+```
+• Редактор первой доли: зум щипком, прокрутка, лупа над пальцем, прилипание к ударам
+• Кнопка «Проверить»: затакт + 2 такта по кругу; сдвиг ±1/±5/±10 мс на слух
+```
+
 ## Что нового (1.6.6)
 
 ```
@@ -103,7 +110,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.6` |
-| versionCode | `17` |
-| APK (RuStore) | `playback-player-1.6.6-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.6-rustore.aab` |
+| versionName | `1.6.7` |
+| versionCode | `18` |
+| APK (RuStore) | `playback-player-1.6.7-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.7-rustore.aab` |

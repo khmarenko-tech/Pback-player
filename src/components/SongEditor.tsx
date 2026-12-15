@@ -6,7 +6,11 @@ import { beatIntervalSec } from '../audio/metronome'
 import {
   TIME_SIGNATURE_PRESETS,
   formatTimeSignature,
+  resolveChannelMode,
+  resolveCountInBars,
   resolveFirstBeatMs,
+  resolveMetronomeVolume,
+  resolveTimeSignature,
   type ChannelMode,
   type SongSettings,
   type TimeSignature,
@@ -23,16 +27,34 @@ export function SongEditor() {
   const [customCountIn, setCustomCountIn] = useState(false)
   const [previewBuffer, setPreviewBuffer] = useState<AudioBuffer | null>(null)
   const [tapArmed, setTapArmed] = useState(false)
+  const [snapEnabled, setSnapEnabled] = useState(true)
+  const [checking, setChecking] = useState(false)
   const tapSongId = useRef<string | null>(null)
+  const checkLoopRef = useRef(false)
+  const checkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const draftRef = useRef<SongSettings | null>(null)
 
   useEffect(() => {
     setDraft(editingSong)
     setFile(null)
     setPreviewBuffer(null)
     setTapArmed(false)
+    setChecking(false)
+    checkLoopRef.current = false
     const bars = editingSong?.countInBars
     setCustomCountIn(bars != null && bars !== 0 && bars !== 1 && bars !== 2)
   }, [editingSong])
+
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+
+  useEffect(() => {
+    return () => {
+      checkLoopRef.current = false
+      if (checkTimerRef.current) clearTimeout(checkTimerRef.current)
+    }
+  }, [])
 
   // Load buffer for waveform when draft has audio
   useEffect(() => {
@@ -209,6 +231,98 @@ export function SongEditor() {
     window.setTimeout(() => setBusy(null), 1800)
   }
 
+  const stopCheckLoop = () => {
+    checkLoopRef.current = false
+    setChecking(false)
+    if (checkTimerRef.current) {
+      clearTimeout(checkTimerRef.current)
+      checkTimerRef.current = null
+    }
+    audioEngine.stop()
+    setBusy(null)
+  }
+
+  const runCheckCycle = async () => {
+    const d = draftRef.current
+    const buffer = previewBuffer
+    if (!d || !buffer || !checkLoopRef.current) return
+    if (!d.bpm || d.bpm <= 0) {
+      setBusy('Нужен BPM для проверки')
+      window.setTimeout(() => setBusy(null), 2000)
+      stopCheckLoop()
+      return
+    }
+    try {
+      const channelMode = resolveChannelMode(d, global)
+      const tsLocal = resolveTimeSignature(d, global)
+      const countInBars = resolveCountInBars(d, global)
+      const firstMs = resolveFirstBeatMs(d)
+      await audioEngine.play(d.id, buffer, {
+        bpm: d.bpm,
+        firstBeatMs: firstMs,
+        countInBars,
+        timeSignature: tsLocal,
+        channelMode,
+        metronomeVolume: resolveMetronomeVolume(d, global),
+        // Preview always keeps the click through the short loop
+        metronomeDuringSong: true,
+        previewBarsAfterFirst: 2,
+      })
+      const status = audioEngine.getStatus()
+      const endsAt =
+        status.state === 'playing' ? status.endsAt : audioEngine.getDuration()
+      const ctxNow = (await audioEngine.ensureRunning()).currentTime
+      const waitMs = Math.max(200, (endsAt - ctxNow) * 1000) + 80
+      checkTimerRef.current = setTimeout(() => {
+        if (!checkLoopRef.current) return
+        void runCheckCycle()
+      }, waitMs)
+    } catch (e) {
+      stopCheckLoop()
+      setBusy(e instanceof Error ? e.message : 'Ошибка проверки')
+      window.setTimeout(() => setBusy(null), 2500)
+    }
+  }
+
+  const startCheckLoop = async () => {
+    if (checking) {
+      stopCheckLoop()
+      return
+    }
+    if (!previewBuffer) {
+      setBusy('Нет аудио')
+      window.setTimeout(() => setBusy(null), 2000)
+      return
+    }
+    setTapArmed(false)
+    checkLoopRef.current = true
+    setChecking(true)
+    setBusy('Проверка: затакт + 2 такта…')
+    await runCheckCycle()
+  }
+
+  const nudgeFirstBeat = (deltaMs: number) => {
+    setDraft((d) => {
+      if (!d) return d
+      const cur = resolveFirstBeatMs(d)
+      const v = Math.max(0, Math.round(cur + deltaMs))
+      return {
+        ...d,
+        firstBeatMs: v,
+        firstBeatSource: 'manual',
+        beatOffsetMs: v,
+      }
+    })
+    // If checking, restart soon so the change is audible on the next cycle
+    if (checkLoopRef.current) {
+      if (checkTimerRef.current) clearTimeout(checkTimerRef.current)
+      audioEngine.stop()
+      checkTimerRef.current = setTimeout(() => {
+        if (checkLoopRef.current) void runCheckCycle()
+      }, 60)
+    }
+  }
+
   const countInValue = draft.countInBars ?? global.defaultCountInBars
   const ts = draft.timeSignature ?? global.defaultTimeSignature
   const mode: ChannelMode = draft.channelMode ?? global.defaultChannelMode
@@ -315,31 +429,35 @@ export function SongEditor() {
             ) : null}
           </legend>
           <div className="field-row field-row--wrap">
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={() => setFirstBeatManual(firstBeatMs - 10)}
-            >
+            <button type="button" className="btn btn--ghost" onClick={() => nudgeFirstBeat(-1)}>
+              −1 мс
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => nudgeFirstBeat(1)}>
+              +1 мс
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => nudgeFirstBeat(-5)}>
+              −5 мс
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => nudgeFirstBeat(5)}>
+              +5 мс
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => nudgeFirstBeat(-10)}>
               −10 мс
             </button>
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={() => setFirstBeatManual(firstBeatMs + 10)}
-            >
+            <button type="button" className="btn btn--ghost" onClick={() => nudgeFirstBeat(10)}>
               +10 мс
             </button>
             <button
               type="button"
               className="btn btn--ghost"
-              onClick={() => setFirstBeatManual(firstBeatMs - beatMs)}
+              onClick={() => nudgeFirstBeat(-beatMs)}
             >
               −1 доля
             </button>
             <button
               type="button"
               className="btn btn--ghost"
-              onClick={() => setFirstBeatManual(firstBeatMs + beatMs)}
+              onClick={() => nudgeFirstBeat(beatMs)}
             >
               +1 доля
             </button>
@@ -356,18 +474,37 @@ export function SongEditor() {
               onChange={(e) => setFirstBeatManual(Number(e.target.value) || 0)}
             />
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={snapEnabled}
+              onChange={(e) => setSnapEnabled(e.target.checked)}
+            />
+            Прилипание к ударам
+          </label>
           <FirstBeatWaveform
             buffer={previewBuffer}
-            firstBeatMs={Math.min(firstBeatMs, 15_000)}
+            firstBeatMs={firstBeatMs}
             onChange={setFirstBeatManual}
             disabled={!previewBuffer}
+            bpm={draft.bpm}
+            beatsPerBar={ts.numerator}
+            snapEnabled={snapEnabled}
           />
           <div className="field-row field-row--wrap" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className={checking ? 'btn btn--primary' : 'btn btn--ghost'}
+              disabled={!previewBuffer || !draft.bpm}
+              onClick={() => void startCheckLoop()}
+            >
+              {checking ? 'Стоп' : 'Проверить'}
+            </button>
             {!tapArmed ? (
               <button
                 type="button"
                 className="btn btn--ghost"
-                disabled={!previewBuffer && !file && !draft.audioBlobId}
+                disabled={checking || (!previewBuffer && !file && !draft.audioBlobId)}
                 onClick={() => void startTapMode()}
               >
                 Tap: отметить на слух
@@ -396,8 +533,8 @@ export function SongEditor() {
             )}
           </div>
           <p className="hint">
-            Затакт заканчивается точно на этой доле. Тишина в начале файла
-            проигрывается до удара.
+            «Проверить» крутит затакт и 2 такта с метрономом — сдвигайте ±1/±5/±10 мс
+            на слух. Затакт заканчивается на первой доле.
           </p>
         </fieldset>
 

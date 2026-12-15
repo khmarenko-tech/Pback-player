@@ -1,5 +1,6 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import {
+  barDurationSec,
   createClickBuffers,
   planMetronomeClicks,
   planPlaybackSchedule,
@@ -57,6 +58,11 @@ export type PlayOptions = {
   metronomeVolume?: number
   /** Continue built-in metronome after count-in (stereo-file opt-in). */
   metronomeDuringSong?: boolean
+  /**
+   * Preview helper: stop this many bars after the first beat
+   * (count-in still plays). Used by «Проверить» loop.
+   */
+  previewBarsAfterFirst?: number
 }
 
 /**
@@ -309,6 +315,19 @@ export class AudioEngine {
       seekOffsetSec: seekOffsetSec > 0 ? seekOffsetSec : undefined,
     })
 
+    const previewBars = options.previewBarsAfterFirst
+    let audioEndsAt = schedule.audioEndsAt
+    if (
+      typeof previewBars === 'number' &&
+      previewBars > 0 &&
+      bpm > 0
+    ) {
+      audioEndsAt = Math.min(
+        schedule.audioEndsAt,
+        schedule.firstBeatAt + barDurationSec(bpm, ts) * previewBars,
+      )
+    }
+
     // Set metronome volume once — never automate/duck when the track begins
     if (this.metroGain) {
       this.metroGain.gain.cancelScheduledValues(ctx.currentTime)
@@ -325,7 +344,7 @@ export class AudioEngine {
         bpm,
         timeSignature: ts,
         countInBars: schedule.countInSec > 0 ? countInBars : 0,
-        audioEndsAt: schedule.audioEndsAt,
+        audioEndsAt,
         throughTrack: throughSong,
       })
       for (const c of clicks) {
@@ -368,6 +387,13 @@ export class AudioEngine {
     }
 
     src.start(schedule.audioWhen, schedule.audioOffset)
+    if (audioEndsAt < schedule.audioEndsAt - 0.01) {
+      try {
+        src.stop(audioEndsAt)
+      } catch {
+        /* */
+      }
+    }
     this.source = src
     this.currentBuffer = buffer
     this.currentSongId = songId
@@ -379,7 +405,7 @@ export class AudioEngine {
       transportStartedAt,
       firstBeatAt: schedule.firstBeatAt,
       trackStartedAt: schedule.audioWhen,
-      endsAt: schedule.audioEndsAt,
+      endsAt: audioEndsAt,
       offset: schedule.audioOffset,
       duration,
       countInSec: schedule.countInSec,
@@ -396,7 +422,7 @@ export class AudioEngine {
       this.currentSongId = null
       this.tearDownMetro()
       this.setStatus({ state: 'idle' })
-    }, Math.max(0, (schedule.audioEndsAt - ctx.currentTime) * 1000) + 40)
+    }, Math.max(0, (audioEndsAt - ctx.currentTime) * 1000) + 40)
 
     src.onended = () => {
       if (this.status.state === 'playing' && this.status.songId === songId) {

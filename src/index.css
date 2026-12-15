@@ -650,14 +650,44 @@ select {
   font-size: 0.85rem;
 }
 
-.first-beat-wave {
-  display: block;
-  width: 100%;
-  height: 64px;
+.first-beat-editor {
   margin-top: 8px;
+}
+
+.first-beat-wave-wrap {
+  position: relative;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: #0b1220;
+  overflow: visible;
+}
+
+.first-beat-wave {
+  display: block;
+  width: 100%;
+  height: 88px;
+  border-radius: 8px;
+  background: #0b1220;
+}
+
+.first-beat-mag {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(240, 193, 74, 0.55);
+}
+
+.first-beat-mag canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.first-beat-wave-hint {
+  margin-top: 6px;
 }
 
 .check {
