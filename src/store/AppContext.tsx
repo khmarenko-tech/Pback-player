@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { detectTempoFromAudioBuffer } from '../audio/bpmDetect'
+import { detectTempoFromAudioBufferAsync } from '../audio/bpmDetect'
 import { audioEngine, type EngineStatus } from '../audio/engine'
 import {
   DEFAULT_GLOBAL,
@@ -302,7 +302,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 next.timeSignature?.numerator ??
                 global?.defaultTimeSignature?.numerator ??
                 4
-              const tempo = detectTempoFromAudioBuffer(buffer, { beatsPerBar })
+              const tempo = await detectTempoFromAudioBufferAsync(buffer, {
+                beatsPerBar,
+              })
               if (tempo) {
                 const patch: Partial<SongSettings> = {}
                 if (next.bpmSource !== 'manual') {

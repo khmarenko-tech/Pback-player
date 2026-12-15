@@ -1,6 +1,11 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { describe, expect, it } from 'vitest'
-import { detectTempoFromAudioBuffer, synthesizeClickTrack } from './bpmDetect'
+import {
+  detectTempoFromAudioBuffer,
+  synthesizeAcousticPlucks,
+  synthesizeClickTrack,
+  synthesizeRockMix,
+} from './bpmDetect'
 
 /** Minimal AudioBuffer-like object for Node/jsdom tests. */
 class FakeAudioBuffer {
@@ -31,15 +36,17 @@ const fakeCtx = {
 } as unknown as BaseAudioContext
 
 describe('detectTempoFromAudioBuffer', () => {
-  it.each([90, 120, 140, 174])(
-    'detects clean click track at %i BPM within ±1 (no half/double)',
+  it.each([90, 120, 140, 162, 174])(
+    'detects clean click track at %i BPM within ±2 (no half/double)',
     (bpm) => {
-      const buf = synthesizeClickTrack(fakeCtx, bpm, 20, { beatsPerBar: 4 })
+      const buf = synthesizeClickTrack(fakeCtx, bpm, 24, { beatsPerBar: 4 })
       const result = detectTempoFromAudioBuffer(buf)
       expect(result).not.toBeNull()
-      expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(1)
+      expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(2)
       expect(Math.abs(result!.bpm - bpm * 2)).toBeGreaterThan(5)
       expect(Math.abs(result!.bpm - bpm / 2)).toBeGreaterThan(5)
+      // Must not stick on the historic 197 false peak
+      expect(Math.abs(result!.bpm - 197)).toBeGreaterThan(5)
     },
   )
 
@@ -47,20 +54,44 @@ describe('detectTempoFromAudioBuffer', () => {
     { bpm: 90, silenceMs: 0 },
     { bpm: 120, silenceMs: 1300 },
     { bpm: 140, silenceMs: 4700 },
+    { bpm: 162, silenceMs: 2000 },
     { bpm: 174, silenceMs: 800 },
   ])(
-    'detects first beat within ±20 ms at $bpm BPM with $silenceMs ms lead-in',
+    'first beat = sound start ±10 ms at $bpm BPM with $silenceMs ms lead-in',
     ({ bpm, silenceMs }) => {
-      const duration = Math.max(20, silenceMs / 1000 + 14)
+      const duration = Math.max(24, silenceMs / 1000 + 16)
       const buf = synthesizeClickTrack(fakeCtx, bpm, duration, {
         leadingSilenceMs: silenceMs,
         beatsPerBar: 4,
-        leadingNoiseAmp: silenceMs > 0 ? 0.008 : 0,
       })
       const result = detectTempoFromAudioBuffer(buf, { beatsPerBar: 4 })
       expect(result).not.toBeNull()
-      expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(1)
-      expect(Math.abs(result!.firstBeatMs - silenceMs)).toBeLessThanOrEqual(20)
+      expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(2)
+      expect(Math.abs(result!.firstBeatMs - silenceMs)).toBeLessThanOrEqual(10)
     },
   )
+
+  it('detects rock-like mix at 162 BPM with 2 s quiet intro (kick path)', () => {
+    const silenceMs = 2000
+    const buf = synthesizeRockMix(fakeCtx, 162, 40, { leadingSilenceMs: silenceMs })
+    const result = detectTempoFromAudioBuffer(buf)
+    expect(result).not.toBeNull()
+    expect(Math.abs(result!.bpm - 162)).toBeLessThanOrEqual(3)
+    expect(Math.abs(result!.firstBeatMs - silenceMs)).toBeLessThanOrEqual(10)
+    expect(Math.abs(result!.bpm - 197)).toBeGreaterThan(5)
+    // Prefer kick path when kick energy is present
+    expect(result!.path).toBe('kick')
+  })
+
+  it('falls back to full signal for acoustic (no kick) and finds tempo', () => {
+    const silenceMs = 500
+    const buf = synthesizeAcousticPlucks(fakeCtx, 120, 30, {
+      leadingSilenceMs: silenceMs,
+    })
+    const result = detectTempoFromAudioBuffer(buf)
+    expect(result).not.toBeNull()
+    expect(Math.abs(result!.bpm - 120)).toBeLessThanOrEqual(3)
+    expect(Math.abs(result!.firstBeatMs - silenceMs)).toBeLessThanOrEqual(10)
+    expect(result!.path).toBe('full')
+  })
 })

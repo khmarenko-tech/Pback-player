@@ -1,6 +1,6 @@
 // Copyright (c) 2026 khmarenko-tech. All rights reserved. See LICENSE.
 import { useEffect, useRef, useState } from 'react'
-import { detectTempoFromAudioBuffer } from '../audio/bpmDetect'
+import { detectTempoFromAudioBufferAsync } from '../audio/bpmDetect'
 import { audioEngine } from '../audio/engine'
 import { beatIntervalSec } from '../audio/metronome'
 import {
@@ -148,8 +148,12 @@ export function SongEditor() {
       if (!buffer) throw new Error('Нет аудио для анализа')
       setPreviewBuffer(buffer)
       const ts = draft.timeSignature ?? global.defaultTimeSignature
-      const tempo = detectTempoFromAudioBuffer(buffer, {
+      // Kick-band analysis to mid-track can take a few seconds — progress keeps UI alive.
+      const tempo = await detectTempoFromAudioBufferAsync(buffer, {
         beatsPerBar: ts.numerator,
+        onProgress: (p) => {
+          setBusy(`${p.phase} (${p.current}/${p.total})`)
+        },
       })
       if (!tempo) {
         throw new Error('Не удалось определить BPM — попробуйте другой фрагмент или задайте вручную')

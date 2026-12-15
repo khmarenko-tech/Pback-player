@@ -41,6 +41,14 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.9)
+
+```
+• Первая доля авто = момент начала звука (не атака бочки); метроном с этой точки
+• Темп по полосе бочки 40–150 Гц до середины трека; запасной путь без бочки
+• Прогресс при определении BPM, UI не блокируется
+```
+
 ## Что нового (1.6.8)
 
 ```
@@ -117,7 +125,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.8` |
-| versionCode | `19` |
-| APK (RuStore) | `playback-player-1.6.8-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.8-rustore.aab` |
+| versionName | `1.6.9` |
+| versionCode | `20` |
+| APK (RuStore) | `playback-player-1.6.9-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.9-rustore.aab` |

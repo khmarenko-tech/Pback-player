@@ -3,30 +3,40 @@
 export type TempoResult = {
   bpm: number
   /**
-   * Position of the first musical downbeat in the audio file (ms from start).
-   * Leading silence/noise is skipped; grid phase is fitted to onsets.
+   * Where audible sound begins (ms) — RMS gate after leading silence.
+   * Count-in ends here; metronome continues from this grid origin.
    */
   firstBeatMs: number
-  /** @deprecated alias of firstBeatMs for older call sites / backups */
+  /** @deprecated alias of firstBeatMs */
   beatOffsetMs: number
   confidence: number
+  /** Which path produced the tempo: kick band vs full-band fallback. */
+  path?: 'kick' | 'full'
 }
 
-/** Hard search range for tempo candidates. */
-const MIN_BPM = 70
-const MAX_BPM = 180
-/** Soft preference band for octave / window voting. */
-const PREFER_MIN = 80
-const PREFER_MAX = 160
+/**
+ * Historic bug (1.6.7): many tracks reported ~197 BPM.
+ * That is lag≈61 at ENV_HZ=200 → 60/(61/200)≈196.7 — a false peak on the
+ * short-lag (max-BPM) edge of the autocorrelation search, not a real tempo.
+ * We now ignore edge lags and prefer mid-range scores.
+ */
 
-/** Max seconds of audio to pull for analysis (bounded memory). */
-export const ANALYZE_SECONDS = 90
-/** Per-window length for multi-window autocorrelation. */
-const WINDOW_SEC = 12
-/** Downsample onset envelope to this rate for autocorrelation. */
+const MIN_BPM = 70
+const MAX_BPM = 200
+const PREFER_MIN = 80
+const PREFER_MAX = 180
 const ENV_HZ = 200
-/** RMS window for silence detection (seconds). */
 const RMS_WIN_SEC = 0.02
+/** Per-window length for multi-window voting. */
+const WINDOW_SEC = 16
+const KICK_LO_HZ = 40
+const KICK_HI_HZ = 150
+
+export type DetectProgress = {
+  phase: string
+  current: number
+  total: number
+}
 
 function clampBpm(bpm: number): number {
   let v = bpm
@@ -53,38 +63,73 @@ function mixMono(buffer: AudioBuffer, startSample: number, length: number): Floa
   return out
 }
 
-/**
- * Cheap bass emphasis (kick / low energy) before onset flux:
- * one-pole low-pass ~150 Hz blended with full-band.
- */
-function bassEmphasize(samples: Float32Array, sampleRate: number): Float32Array {
-  const out = new Float32Array(samples.length)
-  const rc = 1 / (2 * Math.PI * 150)
-  const dt = 1 / sampleRate
-  const a = dt / (rc + dt)
-  let lp = 0
-  for (let i = 0; i < samples.length; i++) {
-    const x = samples[i]!
-    lp += a * (x - lp)
-    // 70% bass + 30% full → keep some hi-hat energy for click tracks
-    out[i] = lp * 0.7 + x * 0.3
+type Biquad = { b0: number; b1: number; b2: number; a1: number; a2: number }
+
+/** RBJ Cookbook low-pass. */
+function lowpass(freq: number, q: number, sr: number): Biquad {
+  const w0 = (2 * Math.PI * freq) / sr
+  const alpha = Math.sin(w0) / (2 * q)
+  const cos = Math.cos(w0)
+  const b0 = (1 - cos) / 2
+  const b1 = 1 - cos
+  const b2 = (1 - cos) / 2
+  const a0 = 1 + alpha
+  const a1 = -2 * cos
+  const a2 = 1 - alpha
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+}
+
+/** RBJ Cookbook high-pass. */
+function highpass(freq: number, q: number, sr: number): Biquad {
+  const w0 = (2 * Math.PI * freq) / sr
+  const alpha = Math.sin(w0) / (2 * q)
+  const cos = Math.cos(w0)
+  const b0 = (1 + cos) / 2
+  const b1 = -(1 + cos)
+  const b2 = (1 + cos) / 2
+  const a0 = 1 + alpha
+  const a1 = -2 * cos
+  const a2 = 1 - alpha
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+}
+
+function applyBiquad(input: Float32Array, c: Biquad): Float32Array {
+  const out = new Float32Array(input.length)
+  let x1 = 0
+  let x2 = 0
+  let y1 = 0
+  let y2 = 0
+  for (let i = 0; i < input.length; i++) {
+    const x0 = input[i]!
+    const y0 = c.b0 * x0 + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2
+    out[i] = y0
+    x2 = x1
+    x1 = x0
+    y2 = y1
+    y1 = y0
   }
   return out
 }
 
-/** Onset strength: energy flux on bass-emphasized signal. */
+/** Proper kick band: cascaded HP ~40 Hz + LP ~150 Hz (not a one-pole blend). */
+export function bandpassKick(samples: Float32Array, sampleRate: number): Float32Array {
+  const hp = highpass(KICK_LO_HZ, 0.707, sampleRate)
+  const lp = lowpass(KICK_HI_HZ, 0.707, sampleRate)
+  return applyBiquad(applyBiquad(samples, hp), lp)
+}
+
+/** Onset strength: energy flux. */
 function onsetEnvelope(samples: Float32Array, sampleRate: number): Float32Array {
-  const bass = bassEmphasize(samples, sampleRate)
   const hop = Math.max(1, Math.round(sampleRate / ENV_HZ))
-  const n = Math.floor((bass.length - 1) / hop)
+  const n = Math.floor((samples.length - 1) / hop)
   const env = new Float32Array(Math.max(1, n))
   let prev = 0
   for (let i = 0; i < n; i++) {
     const idx = i * hop
     let e = 0
-    const w = Math.min(hop, bass.length - idx)
+    const w = Math.min(hop, samples.length - idx)
     for (let j = 0; j < w; j++) {
-      const s = bass[idx + j]!
+      const s = samples[idx + j]!
       e += s * s
     }
     e = Math.sqrt(e / w)
@@ -111,30 +156,38 @@ function autocorrelate(env: Float32Array, minLag: number, maxLag: number): Float
   return out
 }
 
+/**
+ * Pick best lag, skipping the short-lag edge that produced the ~197 BPM artifact.
+ */
 function pickBestLag(
   ac: Float32Array,
   minLag: number,
   maxLag: number,
 ): { lag: number; score: number } {
-  let bestLag = minLag
+  // Ignore the first few lags above minLag — boundary false peaks (~197 BPM)
+  const edgeGuard = Math.max(3, Math.floor((maxLag - minLag) * 0.02))
+  const lo = minLag + edgeGuard
+  const hi = maxLag - 1
+  let bestLag = lo
   let best = -Infinity
-  for (let lag = minLag; lag <= maxLag; lag++) {
+  for (let lag = lo; lag <= hi; lag++) {
     const v = ac[lag] ?? -Infinity
     const prev = ac[lag - 1] ?? v
     const next = ac[lag + 1] ?? v
     if (v >= prev && v >= next && v > best) {
-      best = v
-      bestLag = lag
+      // Soft mid-tempo preference via lag→bpm
+      const bpm = 60 / (lag / ENV_HZ)
+      const prefer = bpm >= PREFER_MIN && bpm <= PREFER_MAX ? 1.08 : 1
+      const score = v * prefer
+      if (score > best) {
+        best = score
+        bestLag = lag
+      }
     }
   }
-  return { lag: bestLag, score: best }
+  return { lag: bestLag, score: best === -Infinity ? 0 : best }
 }
 
-/**
- * Prefer the BPM candidate that isn't a half/double error, with mid-range bias.
- * On clean pulses AC(2×period) often beats AC(period) — climb when the faster
- * lag still has a real peak (≥40% of the slow peak).
- */
 function resolveOctave(
   bpm: number,
   ac: Float32Array,
@@ -144,7 +197,7 @@ function resolveOctave(
 ): number {
   const lagOf = (b: number) => Math.round((60 / b) * envHz)
   const peakStrength = (lag: number): number => {
-    if (lag < minLag || lag > maxLag || lag >= ac.length) return 0
+    if (lag < minLag + 2 || lag > maxLag || lag >= ac.length) return 0
     const v = ac[lag] ?? 0
     if (v <= 0) return 0
     let m = v
@@ -154,12 +207,12 @@ function resolveOctave(
   }
 
   let best = clampBpm(bpm)
+  // Climb half → double when a faster-grid peak exists (don't leave 160 as 80)
   for (let i = 0; i < 2; i++) {
     const doubled = clampBpm(best * 2)
     if (doubled === best || doubled > MAX_BPM) break
     const sSlow = peakStrength(lagOf(best))
     const sFast = peakStrength(lagOf(doubled))
-    // Climb aggressively when a faster-grid peak exists
     if (sFast > 0 && sFast >= sSlow * 0.4) {
       best = doubled
     } else {
@@ -167,7 +220,6 @@ function resolveOctave(
     }
   }
 
-  // Final pick among octave family with soft mid-tempo preference
   const cands = [best, clampBpm(best * 2), clampBpm(best / 2)].filter(
     (b, i, a) => a.indexOf(b) === i && b >= MIN_BPM && b <= MAX_BPM,
   )
@@ -175,9 +227,9 @@ function resolveOctave(
   let pickScore = -Infinity
   for (const c of cands) {
     const s = peakStrength(lagOf(c))
-    const prefer = c >= PREFER_MIN && c <= PREFER_MAX ? 1.08 : 1
-    // Prefer the climbed value slightly so mid-band bias can't undo it
-    const stick = c === best ? 1.05 : 1
+    // Prefer 80–180 so rock 160–165 stays, but don't crush genuine fast tempos
+    const prefer = c >= PREFER_MIN && c <= PREFER_MAX ? 1.06 : 1
+    const stick = c === best ? 1.04 : 1
     const score = s * prefer * stick
     if (score > pickScore) {
       pickScore = score
@@ -188,8 +240,8 @@ function resolveOctave(
 }
 
 /**
- * Find the first sample where RMS exceeds a fraction of the peak RMS
- * (leading silence / low noise trim).
+ * First audible sample after leading silence (RMS gate).
+ * This IS the metronome grid origin / «первая доля» for auto-detect.
  */
 export function findSilenceEndSample(
   samples: Float32Array,
@@ -197,7 +249,7 @@ export function findSilenceEndSample(
   opts?: { relativeThreshold?: number; absFloor?: number },
 ): number {
   const win = Math.max(1, Math.floor(sampleRate * RMS_WIN_SEC))
-  const relative = opts?.relativeThreshold ?? 0.04
+  const relative = opts?.relativeThreshold ?? 0.035
   const absFloor = opts?.absFloor ?? 1e-4
   const nWin = Math.floor(samples.length / win)
   if (nWin < 1) return 0
@@ -223,7 +275,7 @@ export function findSilenceEndSample(
       for (let i = 0; i < win && base + i < samples.length; i++) {
         localPeak = Math.max(localPeak, Math.abs(samples[base + i]!))
       }
-      const sampleThr = Math.max(localPeak * 0.25, absFloor)
+      const sampleThr = Math.max(localPeak * 0.2, absFloor)
       for (let i = 0; i < win && base + i < samples.length; i++) {
         if (Math.abs(samples[base + i]!) >= sampleThr) return base + i
       }
@@ -233,181 +285,49 @@ export function findSilenceEndSample(
   return 0
 }
 
-function collectOnsetPeaks(env: Float32Array, minStrength = 0.15): number[] {
-  const peaks: number[] = []
-  for (let i = 1; i < env.length - 1; i++) {
-    const v = env[i]!
-    if (v >= minStrength && v >= env[i - 1]! && v >= env[i + 1]!) {
-      peaks.push(i)
-    }
-  }
-  return peaks
-}
-
-/**
- * Locate the first musical downbeat after leading silence.
- */
-export function fitFirstBeatMs(
-  env: Float32Array,
-  envHz: number,
-  bpm: number,
-  beatsPerBar: number,
-  envOriginMs: number,
-  silenceEndMs: number,
-): number {
-  const period = (60 / bpm) * envHz
-  const bpb = Math.max(1, beatsPerBar)
-  const barPeriod = period * bpb
-  if (period < 1.5 || env.length < period * 4) {
-    return Math.max(0, Math.round(silenceEndMs))
-  }
-
-  const silenceEnv = Math.max(
-    0,
-    Math.floor(((silenceEndMs - envOriginMs) / 1000) * envHz),
-  )
-  const peaks = collectOnsetPeaks(env, 0.12)
-  const peaksAfter = peaks.filter((p) => p >= silenceEnv - 2)
-
-  let firstPeak = peaksAfter[0]
-  if (firstPeak == null) {
-    const searchTo = Math.min(env.length, silenceEnv + Math.ceil(period * 4))
-    let bestI = silenceEnv
-    let bestV = -Infinity
-    for (let i = silenceEnv; i < searchTo; i++) {
-      if (env[i]! > bestV) {
-        bestV = env[i]!
-        bestI = i
-      }
-    }
-    firstPeak = bestI
-  }
-
-  const energyAt = (t: number): number => {
-    const i = Math.round(t)
-    if (i < 0 || i >= env.length) return 0
-    let v = env[i]!
-    if (i > 0) v = Math.max(v, env[i - 1]!)
-    if (i + 1 < env.length) v = Math.max(v, env[i + 1]!)
-    return v
-  }
-
-  let bestIdx = firstPeak
-  let bestScore = -Infinity
-  for (let k = 0; k < bpb; k++) {
-    const candidate = firstPeak - k * period
-    if (candidate < silenceEnv - period * 0.25) continue
-    let score = 0
-    let n = 0
-    for (let t = candidate; t < env.length && n < 32; t += barPeriod) {
-      score += energyAt(t)
-      n++
-    }
-    if (n > 0) score /= n
-    score += (bpb - k) * 0.02
-    if (score > bestScore) {
-      bestScore = score
-      bestIdx = candidate
-    }
-  }
-
-  const snapRad = period * 0.25
-  let snapped = bestIdx
-  let snapDist = snapRad
-  for (const p of peaksAfter) {
-    const d = Math.abs(p - bestIdx)
-    if (d <= snapDist) {
-      snapDist = d
-      snapped = p
-    }
-  }
-  if (Math.abs(firstPeak - bestIdx) < period * 0.15) snapped = firstPeak
-
-  const ms = envOriginMs + (snapped / envHz) * 1000
-  return Math.max(0, Math.round(ms))
-}
-
 type WindowVote = { bpm: number; score: number }
 
-function analyzeWindow(
-  mono: Float32Array,
-  sampleRate: number,
-): WindowVote | null {
-  if (mono.length < sampleRate * 2) return null
-  const env = onsetEnvelope(mono, sampleRate)
+function analyzeWindow(monoOrKick: Float32Array, sampleRate: number): WindowVote | null {
+  if (monoOrKick.length < sampleRate * 2) return null
+  const env = onsetEnvelope(monoOrKick, sampleRate)
   const minLag = Math.floor((60 / MAX_BPM) * ENV_HZ)
   const maxLag = Math.ceil((60 / MIN_BPM) * ENV_HZ)
+  if (env.length < maxLag + 8) return null
   const ac = autocorrelate(env, minLag, maxLag)
   const { lag, score } = pickBestLag(ac, minLag, maxLag)
   if (!(score > 0) || lag <= 0) return null
   let bpm = clampBpm(60 / (lag / ENV_HZ))
   bpm = resolveOctave(bpm, ac, ENV_HZ, minLag, maxLag)
-  const prefer =
-    bpm >= PREFER_MIN && bpm <= PREFER_MAX ? 1.1 : 1
-  return { bpm, score: score * prefer }
+  return { bpm, score }
 }
 
-/**
- * Detect tempo and first musical downbeat from an AudioBuffer.
- * Uses bass-weighted onset flux + multi-window autocorrelation (start / mid / late).
- */
-export function detectTempoFromAudioBuffer(
-  buffer: AudioBuffer,
-  opts?: { beatsPerBar?: number },
-): TempoResult | null {
-  const sr = buffer.sampleRate
-  const total = buffer.length
-  if (total < sr * 2) return null
+/** Mean absolute amplitude — used to decide kick vs full fallback. */
+function meanAbs(samples: Float32Array): number {
+  let s = 0
+  for (let i = 0; i < samples.length; i++) s += Math.abs(samples[i]!)
+  return s / Math.max(1, samples.length)
+}
 
-  // Silence probe on the opening stretch
-  const probeLen = Math.min(total, Math.floor(Math.min(ANALYZE_SECONDS, 30) * sr))
-  const monoProbe = mixMono(buffer, 0, probeLen)
-  const silenceSample = findSilenceEndSample(monoProbe, sr)
-  const silenceEndMs = (silenceSample / sr) * 1000
-
-  const winSamples = Math.floor(WINDOW_SEC * sr)
-  const analyzable = Math.min(total, Math.floor(ANALYZE_SECONDS * sr))
-  // Window starts: after silence, mid of analyzable region, late region
-  const starts: number[] = []
-  const afterSilence = Math.max(0, silenceSample)
-  starts.push(afterSilence)
-  if (analyzable > winSamples * 2) {
-    starts.push(Math.floor((analyzable - winSamples) / 2))
-    starts.push(Math.max(0, analyzable - winSamples))
-  } else if (analyzable > winSamples * 1.3) {
-    starts.push(Math.max(0, analyzable - winSamples))
-  }
-
-  const votes: WindowVote[] = []
-  for (const start of starts) {
-    const len = Math.min(winSamples, total - start)
-    if (len < sr * 2) continue
-    const mono = mixMono(buffer, start, len)
-    const vote = analyzeWindow(mono, sr)
-    if (vote) votes.push(vote)
-  }
+function voteBpm(votes: WindowVote[]): { bpm: number; confidence: number } | null {
   if (!votes.length) return null
-
-  // Cluster votes by rounded BPM; fold half/double into the preferred octave
-  const buckets = new Map<number, { weight: number; sum: number; n: number }>()
   const foldKey = (b: number): number => {
     let x = clampBpm(b)
-    // Climb half-tempo into the preferred band; do not force fast tempos down
+    // Climb half-tempo into preferred band; never force 160–180 down to ~80–90
     while (x < PREFER_MIN && x * 2 <= MAX_BPM) x *= 2
     return roundBpm(x)
   }
+  const buckets = new Map<number, { weight: number; sum: number }>()
   for (const v of votes) {
     const key = foldKey(v.bpm)
-    const cur = buckets.get(key) ?? { weight: 0, sum: 0, n: 0 }
+    const cur = buckets.get(key) ?? { weight: 0, sum: 0 }
     cur.weight += v.score
     cur.sum += key * v.score
-    cur.n += 1
     buckets.set(key, cur)
   }
   let bestKey = foldKey(votes[0]!.bpm)
   let bestWeight = -Infinity
   for (const [key, b] of buckets) {
-    const prefer = key >= PREFER_MIN && key <= PREFER_MAX ? 1.08 : 1
+    const prefer = key >= PREFER_MIN && key <= PREFER_MAX ? 1.06 : 1
     const w = b.weight * prefer
     if (w > bestWeight) {
       bestWeight = w
@@ -415,37 +335,191 @@ export function detectTempoFromAudioBuffer(
     }
   }
   const winner = buckets.get(bestKey)!
-  const bpm = roundBpm(winner.sum / winner.weight)
+  return { bpm: roundBpm(winner.sum / winner.weight), confidence: bestWeight }
+}
 
-  // First-beat from the opening window (after silence)
-  const leadPad = Math.floor(sr * 0.05)
-  const fbStart = Math.max(0, silenceSample - leadPad)
-  const fbLen = Math.min(total - fbStart, Math.floor(Math.min(45, ANALYZE_SECONDS) * sr))
-  if (fbLen < sr * 2) {
-    return {
-      bpm,
-      firstBeatMs: Math.max(0, Math.round(silenceEndMs)),
-      beatOffsetMs: Math.max(0, Math.round(silenceEndMs)),
-      confidence: Math.min(1, Math.max(0, bestWeight)),
-    }
+function windowStarts(soundStart: number, analyzeEnd: number, winSamples: number): number[] {
+  const span = analyzeEnd - soundStart
+  if (span < winSamples) return [soundStart]
+  const starts = [soundStart]
+  const mid = soundStart + Math.floor((span - winSamples) / 2)
+  const late = Math.max(soundStart, analyzeEnd - winSamples)
+  if (Math.abs(mid - soundStart) > winSamples * 0.25) starts.push(mid)
+  if (Math.abs(late - soundStart) > winSamples * 0.25 && Math.abs(late - mid) > winSamples * 0.25) {
+    starts.push(late)
   }
-  const fbMono = mixMono(buffer, fbStart, fbLen)
-  const env = onsetEnvelope(fbMono, sr)
-  const beatsPerBar = opts?.beatsPerBar ?? 4
-  const firstBeatMs = fitFirstBeatMs(
-    env,
-    ENV_HZ,
-    bpm,
-    beatsPerBar,
-    (fbStart / sr) * 1000,
-    silenceEndMs,
-  )
+  return starts
+}
+
+async function yieldToUi(): Promise<void> {
+  await new Promise<void>((r) => setTimeout(r, 0))
+}
+
+/**
+ * Detect tempo (kick-band preferred) and sound-start as firstBeatMs.
+ * Analyzes from sound start to mid-track (duration/2).
+ */
+export async function detectTempoFromAudioBufferAsync(
+  buffer: AudioBuffer,
+  opts?: {
+    beatsPerBar?: number
+    onProgress?: (p: DetectProgress) => void
+  },
+): Promise<TempoResult | null> {
+  const sr = buffer.sampleRate
+  const total = buffer.length
+  if (total < sr * 2) return null
+
+  const onProgress = opts?.onProgress
+  onProgress?.({ phase: 'Поиск начала звука…', current: 0, total: 4 })
+  await yieldToUi()
+
+  // Probe opening for silence end (firstBeat = sound start)
+  const probeLen = Math.min(total, Math.floor(30 * sr))
+  const monoProbe = mixMono(buffer, 0, probeLen)
+  const silenceSample = findSilenceEndSample(monoProbe, sr)
+  const firstBeatMs = Math.round((silenceSample / sr) * 1000)
+
+  // Analyze from sound start to mid-track
+  const analyzeEnd = Math.min(total, Math.floor((total / 2)))
+  if (analyzeEnd - silenceSample < sr * 4) {
+    // Very short — fall back to whatever we have after silence
+    if (total - silenceSample < sr * 2) return null
+  }
+  const regionEnd = Math.max(silenceSample + Math.floor(sr * 8), analyzeEnd)
+  const end = Math.min(total, regionEnd)
+  const soundStart = Math.min(silenceSample, Math.max(0, end - Math.floor(sr * 4)))
+
+  onProgress?.({ phase: 'Фильтр бочки…', current: 1, total: 4 })
+  await yieldToUi()
+
+  const regionLen = end - soundStart
+  const monoRegion = mixMono(buffer, soundStart, regionLen)
+  const kickRegion = bandpassKick(monoRegion, sr)
+  const kickEnergy = meanAbs(kickRegion)
+  const fullEnergy = meanAbs(monoRegion)
+  // If kick band is weak vs full signal → acoustic / no kick (fallback)
+  const useKick = fullEnergy > 0 && kickEnergy / fullEnergy > 0.18
+
+  onProgress?.({ phase: useKick ? 'Темп по бочке…' : 'Темп (полный сигнал)…', current: 2, total: 4 })
+  await yieldToUi()
+
+  const winSamples = Math.floor(WINDOW_SEC * sr)
+  const starts = windowStarts(0, regionLen, winSamples)
+  const source = useKick ? kickRegion : monoRegion
+  const votes: WindowVote[] = []
+  for (let i = 0; i < starts.length; i++) {
+    const st = starts[i]!
+    const len = Math.min(winSamples, regionLen - st)
+    if (len < sr * 2) continue
+    const slice = source.subarray(st, st + len)
+    // Copy slice — subarray may be a view; onset env is fine on view
+    const vote = analyzeWindow(slice, sr)
+    if (vote) votes.push(vote)
+    onProgress?.({
+      phase: useKick ? 'Темп по бочке…' : 'Темп (полный сигнал)…',
+      current: 2,
+      total: 4,
+    })
+    await yieldToUi()
+  }
+
+  // Fallback if kick path produced nothing useful
+  let path: 'kick' | 'full' = useKick ? 'kick' : 'full'
+  let voted = voteBpm(votes)
+  if ((!voted || voted.confidence <= 0) && useKick) {
+    path = 'full'
+    onProgress?.({ phase: 'Запасной путь (полный сигнал)…', current: 3, total: 4 })
+    await yieldToUi()
+    votes.length = 0
+    for (const st of starts) {
+      const len = Math.min(winSamples, regionLen - st)
+      if (len < sr * 2) continue
+      const vote = analyzeWindow(monoRegion.subarray(st, st + len), sr)
+      if (vote) votes.push(vote)
+      await yieldToUi()
+    }
+    voted = voteBpm(votes)
+  }
+
+  onProgress?.({ phase: 'Готово', current: 4, total: 4 })
+  if (!voted) return null
 
   return {
-    bpm,
-    firstBeatMs,
-    beatOffsetMs: firstBeatMs,
-    confidence: Math.min(1, Math.max(0, bestWeight)),
+    bpm: voted.bpm,
+    firstBeatMs: Math.max(0, firstBeatMs),
+    beatOffsetMs: Math.max(0, firstBeatMs),
+    confidence: Math.min(1, Math.max(0, voted.confidence)),
+    path,
+  }
+}
+
+/** Sync wrapper for save-path / tests. */
+export function detectTempoFromAudioBuffer(
+  buffer: AudioBuffer,
+  opts?: { beatsPerBar?: number },
+): TempoResult | null {
+  // Run the async algorithm without yielding (busy-loop style via deasync not available).
+  // For sync callers we inline a blocking version of the same logic.
+  return detectTempoSync(buffer, opts)
+}
+
+function detectTempoSync(
+  buffer: AudioBuffer,
+  _opts?: { beatsPerBar?: number },
+): TempoResult | null {
+  const sr = buffer.sampleRate
+  const total = buffer.length
+  if (total < sr * 2) return null
+
+  const probeLen = Math.min(total, Math.floor(30 * sr))
+  const monoProbe = mixMono(buffer, 0, probeLen)
+  const silenceSample = findSilenceEndSample(monoProbe, sr)
+  const firstBeatMs = Math.round((silenceSample / sr) * 1000)
+
+  const analyzeEnd = Math.min(total, Math.floor(total / 2))
+  const regionEnd = Math.max(silenceSample + Math.floor(sr * 8), analyzeEnd)
+  const end = Math.min(total, regionEnd)
+  const soundStart = Math.min(silenceSample, Math.max(0, end - Math.floor(sr * 4)))
+  const regionLen = end - soundStart
+  if (regionLen < sr * 2) return null
+
+  const monoRegion = mixMono(buffer, soundStart, regionLen)
+  const kickRegion = bandpassKick(monoRegion, sr)
+  const kickEnergy = meanAbs(kickRegion)
+  const fullEnergy = meanAbs(monoRegion)
+  const useKick = fullEnergy > 0 && kickEnergy / fullEnergy > 0.18
+
+  const winSamples = Math.floor(WINDOW_SEC * sr)
+  const starts = windowStarts(0, regionLen, winSamples)
+
+  const run = (src: Float32Array): WindowVote[] => {
+    const votes: WindowVote[] = []
+    for (const st of starts) {
+      const len = Math.min(winSamples, regionLen - st)
+      if (len < sr * 2) continue
+      const vote = analyzeWindow(src.subarray(st, st + len), sr)
+      if (vote) votes.push(vote)
+    }
+    return votes
+  }
+
+  let path: 'kick' | 'full' = useKick ? 'kick' : 'full'
+  let votes = run(useKick ? kickRegion : monoRegion)
+  let voted = voteBpm(votes)
+  if ((!voted || voted.confidence <= 0) && useKick) {
+    path = 'full'
+    votes = run(monoRegion)
+    voted = voteBpm(votes)
+  }
+  if (!voted) return null
+
+  return {
+    bpm: voted.bpm,
+    firstBeatMs: Math.max(0, firstBeatMs),
+    beatOffsetMs: Math.max(0, firstBeatMs),
+    confidence: Math.min(1, Math.max(0, voted.confidence)),
+    path,
   }
 }
 
@@ -490,6 +564,96 @@ export function synthesizeClickTrack(
     for (let k = 0; k < clickLen && i + k < frames; k++) {
       const env = 1 - k / clickLen
       data[i + k]! += amp * env * Math.sin((2 * Math.PI * (accent ? 2000 : 1200) * k) / sr)
+    }
+    beat++
+  }
+  return buf
+}
+
+/**
+ * Rock-like mix: kick (60 Hz), snare noise, hi-hat, guitar noise bed.
+ * Kick is strong on every beat for tempo; snare on 2 and 4.
+ */
+export function synthesizeRockMix(
+  ctx: BaseAudioContext,
+  bpm: number,
+  durationSec: number,
+  opts?: { leadingSilenceMs?: number },
+): AudioBuffer {
+  const sr = ctx.sampleRate
+  const frames = Math.floor(durationSec * sr)
+  const buf = ctx.createBuffer(1, frames, sr)
+  const data = buf.getChannelData(0)
+  const interval = 60 / bpm
+  const offsetSec = (opts?.leadingSilenceMs ?? 0) / 1000
+
+  // Quiet guitar bed after sound starts
+  for (let i = Math.floor(offsetSec * sr); i < frames; i++) {
+    data[i]! += (Math.random() * 2 - 1) * 0.03
+  }
+
+  let beat = 0
+  for (let t = offsetSec; t < durationSec; t += interval) {
+    const i = Math.floor(t * sr)
+    if (i < 0 || i >= frames) {
+      beat++
+      continue
+    }
+    // Kick: decaying 60 Hz sine (~40 ms)
+    const kickLen = Math.floor(0.04 * sr)
+    for (let k = 0; k < kickLen && i + k < frames; k++) {
+      const env = Math.exp(-k / (0.015 * sr))
+      data[i + k]! += 0.95 * env * Math.sin((2 * Math.PI * 60 * k) / sr)
+    }
+    // Snare on backbeats
+    if (beat % 2 === 1) {
+      const snLen = Math.floor(0.03 * sr)
+      for (let k = 0; k < snLen && i + k < frames; k++) {
+        const env = Math.exp(-k / (0.01 * sr))
+        data[i + k]! += 0.35 * env * (Math.random() * 2 - 1)
+      }
+    }
+    // Hi-hat every beat
+    const hhLen = Math.floor(0.012 * sr)
+    for (let k = 0; k < hhLen && i + k < frames; k++) {
+      const env = Math.exp(-k / (0.004 * sr))
+      data[i + k]! += 0.12 * env * (Math.random() * 2 - 1)
+    }
+    beat++
+  }
+  return buf
+}
+
+/**
+ * Acoustic-like: mid/high plucks, no kick energy in 40–150 Hz.
+ */
+export function synthesizeAcousticPlucks(
+  ctx: BaseAudioContext,
+  bpm: number,
+  durationSec: number,
+  opts?: { leadingSilenceMs?: number },
+): AudioBuffer {
+  const sr = ctx.sampleRate
+  const frames = Math.floor(durationSec * sr)
+  const buf = ctx.createBuffer(1, frames, sr)
+  const data = buf.getChannelData(0)
+  const interval = 60 / bpm
+  const offsetSec = (opts?.leadingSilenceMs ?? 0) / 1000
+  let beat = 0
+  for (let t = offsetSec; t < durationSec; t += interval) {
+    const i = Math.floor(t * sr)
+    if (i < 0 || i >= frames) {
+      beat++
+      continue
+    }
+    // Mid/high plucks well above the 40–150 Hz kick band
+    const freq = beat % 2 === 0 ? 880 : 1174.7
+    const len = Math.floor(0.08 * sr)
+    for (let k = 0; k < len && i + k < frames; k++) {
+      const env = Math.exp(-k / (0.025 * sr))
+      const fund = Math.sin((2 * Math.PI * freq * k) / sr)
+      const harm = 0.35 * Math.sin((2 * Math.PI * freq * 2 * k) / sr)
+      data[i + k]! += 0.55 * env * (fund + harm)
     }
     beat++
   }
