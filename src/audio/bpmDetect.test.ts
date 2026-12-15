@@ -131,4 +131,51 @@ describe('detectTempoFromAudioBuffer', () => {
     expect(a!.firstBeatMs).toBe(s!.firstBeatMs)
     expect(phases.at(-1)).toBe('Готово')
   })
+
+  describe('sample-rate independence (Android decodes at 48000, desktop at 44100)', () => {
+    const ctxAt = (sampleRate: number) =>
+      ({
+        sampleRate,
+        createBuffer(channels: number, length: number, sr: number) {
+          return new FakeAudioBuffer(channels, length, sr) as unknown as AudioBuffer
+        },
+      }) as unknown as BaseAudioContext
+    const rates = [22050, 32000, 44100, 48000]
+
+    // 150 and 160 are exact integer periods at a 400 Hz envelope (150 / 160 samples
+    // hop-aligned) — the case that used to turn 150 into 160 at 48000 Hz.
+    it.each([150, 160, 164, 128])('rock mix at %i BPM: same, correct result at every rate', (bpm) => {
+      const results = rates.map((sr) => {
+        const buf = synthesizeRockMix(ctxAt(sr), bpm, 60, { leadingSilenceMs: 3170 })
+        const r = detectTempoFromAudioBuffer(buf)
+        expect(r).not.toBeNull()
+        expect(Math.abs(r!.firstBeatMs - 3170)).toBeLessThanOrEqual(10)
+        return r!.bpm
+      })
+      for (const b of results) expect(Math.abs(b - bpm)).toBeLessThanOrEqual(0.5)
+      expect(Math.max(...results) - Math.min(...results)).toBeLessThanOrEqual(0.3)
+    })
+
+    it.each([85, 150.7, 163.3])('click track at %f BPM is rate independent', (bpm) => {
+      const results = rates.map((sr) => {
+        const r = detectTempoFromAudioBuffer(
+          synthesizeClickTrack(ctxAt(sr), bpm, 60, { leadingSilenceMs: 300 }),
+        )
+        expect(r).not.toBeNull()
+        return r!.bpm
+      })
+      for (const b of results) expect(Math.abs(b - bpm)).toBeLessThanOrEqual(0.5)
+    })
+
+    it('the async detector gives the same BPM at 44100 and 48000', async () => {
+      const a = await detectTempoFromAudioBufferAsync(
+        synthesizeRockMix(ctxAt(44100), 150, 60, { leadingSilenceMs: 500 }),
+      )
+      const b = await detectTempoFromAudioBufferAsync(
+        synthesizeRockMix(ctxAt(48000), 150, 60, { leadingSilenceMs: 500 }),
+      )
+      expect(a!.bpm).toBe(b!.bpm)
+      expect(Math.abs(a!.bpm - 150)).toBeLessThanOrEqual(0.5)
+    })
+  })
 })

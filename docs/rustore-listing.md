@@ -41,6 +41,13 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.11)
+
+```
+• BPM не зависит от частоты дискретизации (на телефоне 48 кГц больше не тянет 150→160)
+• Дробный шаг огибающей и мягкое распределение по бинам сетки
+```
+
 ## Что нового (1.6.10)
 
 ```
@@ -132,7 +139,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.10` |
-| versionCode | `21` |
-| APK (RuStore) | `playback-player-1.6.10-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.10-rustore.aab` |
+| versionName | `1.6.11` |
+| versionCode | `22` |
+| APK (RuStore) | `playback-player-1.6.11-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.11-rustore.aab` |

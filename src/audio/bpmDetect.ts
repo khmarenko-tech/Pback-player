@@ -123,16 +123,20 @@ function onsetEnvelope(
   samples: Float32Array,
   sampleRate: number,
 ): { env: Float32Array; envHz: number } {
-  const hop = Math.max(1, Math.round(sampleRate / ENV_HZ))
+  // Fractional hop: block i covers [round(i*hop), round((i+1)*hop)), so the
+  // envelope rate is exactly ENV_HZ for every sample rate (44100, 48000, 22050…)
+  // instead of 400.9 vs 400.0 depending on Math.round(sampleRate / ENV_HZ).
+  const hop = Math.max(1, sampleRate / ENV_HZ)
   const n = Math.floor((samples.length - 1) / hop)
   const env = new Float32Array(Math.max(1, n))
   let prev = 0
   for (let i = 0; i < n; i++) {
-    const idx = i * hop
+    const a = Math.round(i * hop)
+    const b = Math.min(samples.length, Math.round((i + 1) * hop))
+    const w = Math.max(1, b - a)
     let e = 0
-    const w = Math.min(hop, samples.length - idx)
-    for (let j = 0; j < w; j++) {
-      const s = samples[idx + j]!
+    for (let j = a; j < b; j++) {
+      const s = samples[j]!
       e += s * s
     }
     e = Math.sqrt(e / w)
@@ -208,6 +212,10 @@ const REFINE_STEP = 0.02
 const DOUBLE_RATIO = 0.5
 /** Window-vote peaks that get re-scored on the whole region. */
 const MAX_CANDS = 8
+/** Halve only when the slow grid is at least this close to the fast one… */
+const HALF_TIE = 0.97
+/** …and has less than this off-beat energy (a lone pulse train). */
+const OFFBEAT_NONE = 0.15
 /** …and half-beat-off energy is at least this fraction of on-beat energy. */
 const OFFBEAT_RATIO = 0.5
 
@@ -251,17 +259,27 @@ function foldProfile(
     const x = (on.idx[k]! - from) * invP
     const ph = x - Math.floor(x)
     const v = on.val[k]!
-    prof[(ph * FOLD_BINS) | 0]! += v
+    // Linear splat between the two nearest bin centres. A hard "bin = floor(ph*B)"
+    // made bins unequally populated whenever the period (in env samples) was an
+    // integer, which inflated the contrast at exactly such tempos (160 vs 150).
+    // prof[k + 1] holds bin k; prof[0] / prof[B + 1] catch the wrap-around.
+    const u = ph * FOLD_BINS + 0.5
+    const i = u | 0
+    const fr = u - i
+    prof[i]! += v * (1 - fr)
+    prof[i + 1]! += v * fr
     sum += v
   }
+  prof[1]! += prof[FOLD_BINS + 1]!
+  prof[FOLD_BINS]! += prof[0]!
   return sum
 }
 
 /** Smoothed (±1 bin) profile value. */
 function smoothAt(prof: Float64Array, b: number): number {
   return (
-    prof[b]! +
-    0.5 * (prof[(b + 1) % FOLD_BINS]! + prof[(b + FOLD_BINS - 1) % FOLD_BINS]!)
+    prof[b + 1]! +
+    0.5 * (prof[((b + 1) % FOLD_BINS) + 1]! + prof[((b + FOLD_BINS - 1) % FOLD_BINS) + 1]!)
   )
 }
 
@@ -353,7 +371,7 @@ function* estimateTempo(
   if (env.length < envHz * 2) return null
   const on = sparseOnsets(env)
   if (on.idx.length < 8) return null
-  const prof = new Float64Array(FOLD_BINS)
+  const prof = new Float64Array(FOLD_BINS + 2)
   yield
 
   // --- multi-window vote ---
@@ -425,6 +443,23 @@ function* estimateTempo(
     const score = (r.contrast - 1) * prefer(r.bpm)
     if (score > winner.score) winner = { s, bpm: r.bpm, score }
     yield
+  }
+
+  // --- octave (down): the fast grid won only by a hair over its half, and the
+  // half grid has all onsets on ONE phase (nothing between its beats) → the
+  // real pulse is the slower one (clean 85 BPM pulse looks like 170 as well) ---
+  if (winner.bpm / 2 >= PREFER_MIN) {
+    const hS = peakNear(winner.bpm / 2, 0.01)
+    if (hS >= 0 && curve[hS]! >= HALF_TIE * curve[winner.s]!) {
+      const h = refine(bpmAt(hS))
+      const wC = refine(winner.bpm).contrast
+      if (
+        h.contrast >= HALF_TIE * wC &&
+        offBeatRatio(on, bounds, h.bpm, envHz, prof) < OFFBEAT_NONE
+      ) {
+        winner = { s: hS, bpm: h.bpm, score: winner.score }
+      }
+    }
   }
 
   // --- octave: a half-time grid won → go to the double only if there is real
