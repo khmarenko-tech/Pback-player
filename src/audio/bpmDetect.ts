@@ -15,17 +15,21 @@ export type TempoResult = {
 }
 
 /**
- * Historic bug (1.6.7): many tracks reported ~197 BPM.
- * That is lag≈61 at ENV_HZ=200 → 60/(61/200)≈196.7 — a false peak on the
- * short-lag (max-BPM) edge of the autocorrelation search, not a real tempo.
- * We now ignore edge lags and prefer mid-range scores.
+ * Historic bugs:
+ *  - 1.6.7: many tracks reported ~197 BPM (autocorrelation false peak on the
+ *    short-lag edge). The comb score below has no lag edge.
+ *  - 1.6.9: a real 164 BPM rock track came out as 153.8. Cause: autocorrelation
+ *    lag at a 200 Hz envelope is an integer (73 vs 74 → 164.4 / 162.2 BPM), the
+ *    per-window peak was snapped to the wrong lag, and three 16 s windows were
+ *    averaged by weight. Now: fractional-period beat-grid (comb) score, windows
+ *    cover the whole region, and the result is refined on the whole region.
  */
 
 const MIN_BPM = 70
 const MAX_BPM = 200
 const PREFER_MIN = 80
 const PREFER_MAX = 180
-const ENV_HZ = 200
+const ENV_HZ = 400
 const RMS_WIN_SEC = 0.02
 /** Per-window length for multi-window voting. */
 const WINDOW_SEC = 16
@@ -36,13 +40,6 @@ export type DetectProgress = {
   phase: string
   current: number
   total: number
-}
-
-function clampBpm(bpm: number): number {
-  let v = bpm
-  while (v < MIN_BPM && v > 0) v *= 2
-  while (v > MAX_BPM) v /= 2
-  return v
 }
 
 function roundBpm(bpm: number): number {
@@ -118,8 +115,14 @@ export function bandpassKick(samples: Float32Array, sampleRate: number): Float32
   return applyBiquad(applyBiquad(samples, hp), lp)
 }
 
-/** Onset strength: energy flux. */
-function onsetEnvelope(samples: Float32Array, sampleRate: number): Float32Array {
+/**
+ * Onset strength: energy flux of the RMS envelope. Returns the envelope and
+ * its real rate (sampleRate / hop), which is not exactly ENV_HZ.
+ */
+function onsetEnvelope(
+  samples: Float32Array,
+  sampleRate: number,
+): { env: Float32Array; envHz: number } {
   const hop = Math.max(1, Math.round(sampleRate / ENV_HZ))
   const n = Math.floor((samples.length - 1) / hop)
   const env = new Float32Array(Math.max(1, n))
@@ -136,107 +139,13 @@ function onsetEnvelope(samples: Float32Array, sampleRate: number): Float32Array 
     env[i] = Math.max(0, e - prev)
     prev = e
   }
-  let max = 0
-  for (let i = 0; i < env.length; i++) max = Math.max(max, env[i]!)
-  if (max > 0) {
-    for (let i = 0; i < env.length; i++) env[i]! /= max
-  }
-  return env
-}
-
-function autocorrelate(env: Float32Array, minLag: number, maxLag: number): Float32Array {
-  const out = new Float32Array(maxLag + 1)
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let sum = 0
-    const n = env.length - lag
-    if (n <= 0) break
-    for (let i = 0; i < n; i++) sum += env[i]! * env[i + lag]!
-    out[lag] = sum / n
-  }
-  return out
-}
-
-/**
- * Pick best lag, skipping the short-lag edge that produced the ~197 BPM artifact.
- */
-function pickBestLag(
-  ac: Float32Array,
-  minLag: number,
-  maxLag: number,
-): { lag: number; score: number } {
-  // Ignore the first few lags above minLag — boundary false peaks (~197 BPM)
-  const edgeGuard = Math.max(3, Math.floor((maxLag - minLag) * 0.02))
-  const lo = minLag + edgeGuard
-  const hi = maxLag - 1
-  let bestLag = lo
-  let best = -Infinity
-  for (let lag = lo; lag <= hi; lag++) {
-    const v = ac[lag] ?? -Infinity
-    const prev = ac[lag - 1] ?? v
-    const next = ac[lag + 1] ?? v
-    if (v >= prev && v >= next && v > best) {
-      // Soft mid-tempo preference via lag→bpm
-      const bpm = 60 / (lag / ENV_HZ)
-      const prefer = bpm >= PREFER_MIN && bpm <= PREFER_MAX ? 1.08 : 1
-      const score = v * prefer
-      if (score > best) {
-        best = score
-        bestLag = lag
-      }
-    }
-  }
-  return { lag: bestLag, score: best === -Infinity ? 0 : best }
-}
-
-function resolveOctave(
-  bpm: number,
-  ac: Float32Array,
-  envHz: number,
-  minLag: number,
-  maxLag: number,
-): number {
-  const lagOf = (b: number) => Math.round((60 / b) * envHz)
-  const peakStrength = (lag: number): number => {
-    if (lag < minLag + 2 || lag > maxLag || lag >= ac.length) return 0
-    const v = ac[lag] ?? 0
-    if (v <= 0) return 0
-    let m = v
-    if (lag - 1 >= 0) m = Math.max(m, ac[lag - 1] ?? 0)
-    if (lag + 1 < ac.length) m = Math.max(m, ac[lag + 1] ?? 0)
-    return m
-  }
-
-  let best = clampBpm(bpm)
-  // Climb half → double when a faster-grid peak exists (don't leave 160 as 80)
-  for (let i = 0; i < 2; i++) {
-    const doubled = clampBpm(best * 2)
-    if (doubled === best || doubled > MAX_BPM) break
-    const sSlow = peakStrength(lagOf(best))
-    const sFast = peakStrength(lagOf(doubled))
-    if (sFast > 0 && sFast >= sSlow * 0.4) {
-      best = doubled
-    } else {
-      break
-    }
-  }
-
-  const cands = [best, clampBpm(best * 2), clampBpm(best / 2)].filter(
-    (b, i, a) => a.indexOf(b) === i && b >= MIN_BPM && b <= MAX_BPM,
-  )
-  let pick = best
-  let pickScore = -Infinity
-  for (const c of cands) {
-    const s = peakStrength(lagOf(c))
-    // Prefer 80–180 so rock 160–165 stays, but don't crush genuine fast tempos
-    const prefer = c >= PREFER_MIN && c <= PREFER_MAX ? 1.06 : 1
-    const stick = c === best ? 1.04 : 1
-    const score = s * prefer * stick
-    if (score > pickScore) {
-      pickScore = score
-      pick = c
-    }
-  }
-  return pick
+  // Normalise by a high percentile (not the max) so one loud hit doesn't
+  // flatten the rest, (98th percentile of the non-zero flux), then compress (sqrt) so quiet kicks still count.
+  const nz = Float32Array.from(env.filter((v) => v > 0)).sort()
+  const ref = nz[Math.min(nz.length - 1, Math.floor(nz.length * 0.98))] ?? 0
+  const scale = ref > 0 ? 1 / ref : 0
+  for (let i = 0; i < env.length; i++) env[i] = Math.sqrt(Math.min(1, env[i]! * scale))
+  return { env, envHz: sampleRate / hop }
 }
 
 /**
@@ -285,189 +194,265 @@ export function findSilenceEndSample(
   return 0
 }
 
-type WindowVote = { bpm: number; score: number }
+/** Phase-fold bins for the comb score. */
+const FOLD_BINS = 48
+/** The scan overshoots the legal range so a peak at the very edge is a real local maximum. */
+const SCAN_MIN = MIN_BPM - 3
+const SCAN_MAX = MAX_BPM + 3
+/** Coarse scan step (BPM) for the multi-window vote. */
+const SCAN_STEP = 0.1
+/** Fine refinement: ±REFINE_SPAN (fraction of tempo), step in BPM. */
+const REFINE_SPAN = 0.012
+const REFINE_STEP = 0.02
+/** Double the picked tempo when its fast grid is at least this strong… */
+const DOUBLE_RATIO = 0.5
+/** Window-vote peaks that get re-scored on the whole region. */
+const MAX_CANDS = 8
+/** …and half-beat-off energy is at least this fraction of on-beat energy. */
+const OFFBEAT_RATIO = 0.5
 
-function analyzeWindow(monoOrKick: Float32Array, sampleRate: number): WindowVote | null {
-  if (monoOrKick.length < sampleRate * 2) return null
-  const env = onsetEnvelope(monoOrKick, sampleRate)
-  const minLag = Math.floor((60 / MAX_BPM) * ENV_HZ)
-  const maxLag = Math.ceil((60 / MIN_BPM) * ENV_HZ)
-  if (env.length < maxLag + 8) return null
-  const ac = autocorrelate(env, minLag, maxLag)
-  const { lag, score } = pickBestLag(ac, minLag, maxLag)
-  if (!(score > 0) || lag <= 0) return null
-  let bpm = clampBpm(60 / (lag / ENV_HZ))
-  bpm = resolveOctave(bpm, ac, ENV_HZ, minLag, maxLag)
-  return { bpm, score }
-}
+type Onsets = { idx: Int32Array; val: Float32Array }
 
-/** Mean absolute amplitude — used to decide kick vs full fallback. */
-function meanAbs(samples: Float32Array): number {
-  let s = 0
-  for (let i = 0; i < samples.length; i++) s += Math.abs(samples[i]!)
-  return s / Math.max(1, samples.length)
-}
-
-function voteBpm(votes: WindowVote[]): { bpm: number; confidence: number } | null {
-  if (!votes.length) return null
-  const foldKey = (b: number): number => {
-    let x = clampBpm(b)
-    // Climb half-tempo into preferred band; never force 160–180 down to ~80–90
-    while (x < PREFER_MIN && x * 2 <= MAX_BPM) x *= 2
-    return roundBpm(x)
-  }
-  const buckets = new Map<number, { weight: number; sum: number }>()
-  for (const v of votes) {
-    const key = foldKey(v.bpm)
-    const cur = buckets.get(key) ?? { weight: 0, sum: 0 }
-    cur.weight += v.score
-    cur.sum += key * v.score
-    buckets.set(key, cur)
-  }
-  let bestKey = foldKey(votes[0]!.bpm)
-  let bestWeight = -Infinity
-  for (const [key, b] of buckets) {
-    const prefer = key >= PREFER_MIN && key <= PREFER_MAX ? 1.06 : 1
-    const w = b.weight * prefer
-    if (w > bestWeight) {
-      bestWeight = w
-      bestKey = key
+/** Keep only non-zero envelope samples (kick/onset env is mostly zeros). */
+function sparseOnsets(env: Float32Array): Onsets {
+  let n = 0
+  for (let i = 0; i < env.length; i++) if (env[i]! > 0.02) n++
+  const idx = new Int32Array(n)
+  const val = new Float32Array(n)
+  let k = 0
+  for (let i = 0; i < env.length; i++) {
+    if (env[i]! > 0.02) {
+      idx[k] = i
+      val[k] = env[i]!
+      k++
     }
   }
-  const winner = buckets.get(bestKey)!
-  return { bpm: roundBpm(winner.sum / winner.weight), confidence: bestWeight }
-}
-
-function windowStarts(soundStart: number, analyzeEnd: number, winSamples: number): number[] {
-  const span = analyzeEnd - soundStart
-  if (span < winSamples) return [soundStart]
-  const starts = [soundStart]
-  const mid = soundStart + Math.floor((span - winSamples) / 2)
-  const late = Math.max(soundStart, analyzeEnd - winSamples)
-  if (Math.abs(mid - soundStart) > winSamples * 0.25) starts.push(mid)
-  if (Math.abs(late - soundStart) > winSamples * 0.25 && Math.abs(late - mid) > winSamples * 0.25) {
-    starts.push(late)
-  }
-  return starts
-}
-
-async function yieldToUi(): Promise<void> {
-  await new Promise<void>((r) => setTimeout(r, 0))
+  return { idx, val }
 }
 
 /**
- * Detect tempo (kick-band preferred) and sound-start as firstBeatMs.
- * Analyzes from sound start to mid-track (duration/2).
+ * Comb / beat-grid score: fold onsets in [from, to) modulo the beat period and
+ * return how much sharper the best phase is than a flat profile (1 = flat).
+ * Fractional periods, so no lag quantisation (unlike an autocorrelation lag).
  */
-export async function detectTempoFromAudioBufferAsync(
-  buffer: AudioBuffer,
-  opts?: {
-    beatsPerBar?: number
-    onProgress?: (p: DetectProgress) => void
-  },
-): Promise<TempoResult | null> {
-  const sr = buffer.sampleRate
-  const total = buffer.length
-  if (total < sr * 2) return null
-
-  const onProgress = opts?.onProgress
-  onProgress?.({ phase: 'Поиск начала звука…', current: 0, total: 4 })
-  await yieldToUi()
-
-  // Probe opening for silence end (firstBeat = sound start)
-  const probeLen = Math.min(total, Math.floor(30 * sr))
-  const monoProbe = mixMono(buffer, 0, probeLen)
-  const silenceSample = findSilenceEndSample(monoProbe, sr)
-  const firstBeatMs = Math.round((silenceSample / sr) * 1000)
-
-  // Analyze from sound start to mid-track
-  const analyzeEnd = Math.min(total, Math.floor((total / 2)))
-  if (analyzeEnd - silenceSample < sr * 4) {
-    // Very short — fall back to whatever we have after silence
-    if (total - silenceSample < sr * 2) return null
+function foldProfile(
+  on: Onsets,
+  lo: number,
+  hi: number,
+  from: number,
+  bpm: number,
+  envHz: number,
+  prof: Float64Array,
+): number {
+  const invP = bpm / (60 * envHz)
+  prof.fill(0)
+  let sum = 0
+  for (let k = lo; k < hi; k++) {
+    const x = (on.idx[k]! - from) * invP
+    const ph = x - Math.floor(x)
+    const v = on.val[k]!
+    prof[(ph * FOLD_BINS) | 0]! += v
+    sum += v
   }
-  const regionEnd = Math.max(silenceSample + Math.floor(sr * 8), analyzeEnd)
-  const end = Math.min(total, regionEnd)
-  const soundStart = Math.min(silenceSample, Math.max(0, end - Math.floor(sr * 4)))
+  return sum
+}
 
-  onProgress?.({ phase: 'Фильтр бочки…', current: 1, total: 4 })
-  await yieldToUi()
+/** Smoothed (±1 bin) profile value. */
+function smoothAt(prof: Float64Array, b: number): number {
+  return (
+    prof[b]! +
+    0.5 * (prof[(b + 1) % FOLD_BINS]! + prof[(b + FOLD_BINS - 1) % FOLD_BINS]!)
+  )
+}
 
-  const regionLen = end - soundStart
-  const monoRegion = mixMono(buffer, soundStart, regionLen)
-  const kickRegion = bandpassKick(monoRegion, sr)
-  const kickEnergy = meanAbs(kickRegion)
-  const fullEnergy = meanAbs(monoRegion)
-  // If kick band is weak vs full signal → acoustic / no kick (fallback)
-  const useKick = fullEnergy > 0 && kickEnergy / fullEnergy > 0.18
+function combContrast(
+  on: Onsets,
+  lo: number,
+  hi: number,
+  from: number,
+  bpm: number,
+  envHz: number,
+  prof: Float64Array,
+): number {
+  const sum = foldProfile(on, lo, hi, from, bpm, envHz, prof)
+  if (sum <= 0) return 0
+  let mx = 0
+  for (let b = 0; b < FOLD_BINS; b++) mx = Math.max(mx, smoothAt(prof, b))
+  return mx / ((sum * 2) / FOLD_BINS)
+}
 
-  onProgress?.({ phase: useKick ? 'Темп по бочке…' : 'Темп (полный сигнал)…', current: 2, total: 4 })
-  await yieldToUi()
-
-  const winSamples = Math.floor(WINDOW_SEC * sr)
-  const starts = windowStarts(0, regionLen, winSamples)
-  const source = useKick ? kickRegion : monoRegion
-  const votes: WindowVote[] = []
-  for (let i = 0; i < starts.length; i++) {
-    const st = starts[i]!
-    const len = Math.min(winSamples, regionLen - st)
-    if (len < sr * 2) continue
-    const slice = source.subarray(st, st + len)
-    // Copy slice — subarray may be a view; onset env is fine on view
-    const vote = analyzeWindow(slice, sr)
-    if (vote) votes.push(vote)
-    onProgress?.({
-      phase: useKick ? 'Темп по бочке…' : 'Темп (полный сигнал)…',
-      current: 2,
-      total: 4,
-    })
-    await yieldToUi()
-  }
-
-  // Fallback if kick path produced nothing useful
-  let path: 'kick' | 'full' = useKick ? 'kick' : 'full'
-  let voted = voteBpm(votes)
-  if ((!voted || voted.confidence <= 0) && useKick) {
-    path = 'full'
-    onProgress?.({ phase: 'Запасной путь (полный сигнал)…', current: 3, total: 4 })
-    await yieldToUi()
-    votes.length = 0
-    for (const st of starts) {
-      const len = Math.min(winSamples, regionLen - st)
-      if (len < sr * 2) continue
-      const vote = analyzeWindow(monoRegion.subarray(st, st + len), sr)
-      if (vote) votes.push(vote)
-      await yieldToUi()
+/**
+ * How much onset energy sits half a beat away from the main beat phase,
+ * relative to the main phase (summed over windows). ~0 means the grid at
+ * `bpm` is already the real pulse; a high value (kick/snare alternating,
+ * 8th-note hits) means the real pulse is twice as fast.
+ */
+function offBeatRatio(
+  on: Onsets,
+  bounds: { from: number; lo: number; hi: number }[],
+  bpm: number,
+  envHz: number,
+  prof: Float64Array,
+): number {
+  let main = 0
+  let off = 0
+  for (const w of bounds) {
+    if (w.hi - w.lo < 8) continue
+    foldProfile(on, w.lo, w.hi, w.from, bpm, envHz, prof)
+    let mx = 0
+    let at = 0
+    for (let b = 0; b < FOLD_BINS; b++) {
+      const v = smoothAt(prof, b)
+      if (v > mx) {
+        mx = v
+        at = b
+      }
     }
-    voted = voteBpm(votes)
+    main += mx
+    off += smoothAt(prof, (at + FOLD_BINS / 2) % FOLD_BINS)
   }
-
-  onProgress?.({ phase: 'Готово', current: 4, total: 4 })
-  if (!voted) return null
-
-  return {
-    bpm: voted.bpm,
-    firstBeatMs: Math.max(0, firstBeatMs),
-    beatOffsetMs: Math.max(0, firstBeatMs),
-    confidence: Math.min(1, Math.max(0, voted.confidence)),
-    path,
-  }
+  return main > 0 ? off / main : 0
 }
 
-/** Sync wrapper for save-path / tests. */
-export function detectTempoFromAudioBuffer(
-  buffer: AudioBuffer,
-  opts?: { beatsPerBar?: number },
-): TempoResult | null {
-  // Run the async algorithm without yielding (busy-loop style via deasync not available).
-  // For sync callers we inline a blocking version of the same logic.
-  return detectTempoSync(buffer, opts)
+/** First index in on.idx that is >= x. */
+function lowerBound(on: Onsets, x: number): number {
+  let lo = 0
+  let hi = on.idx.length
+  while (lo < hi) {
+    const m = (lo + hi) >> 1
+    if (on.idx[m]! < x) lo = m + 1
+    else hi = m
+  }
+  return lo
 }
 
-function detectTempoSync(
-  buffer: AudioBuffer,
-  _opts?: { beatsPerBar?: number },
-): TempoResult | null {
+function parabolic(y0: number, y1: number, y2: number): number {
+  const d = y0 - 2 * y1 + y2
+  if (d >= 0) return 0
+  return Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / d))
+}
+
+type TempoVote = { bpm: number; confidence: number }
+
+/**
+ * Tempo of a (kick-band or full-band) signal:
+ *  1. onset envelope at ~400 Hz;
+ *  2. multi-window vote: the region is cut into ~16 s windows, each scores
+ *     every tempo 70–200 by phase-folded beat-grid contrast; scores add up;
+ *  3. octave: take the strongest tempo, double it (up to 180) if its fast
+ *     grid is nearly as strong;
+ *  4. refine: maximise beat-grid alignment over the WHOLE region in ±1.2 %
+ *     (0.02 BPM steps) and interpolate the peak.
+ * Generator so the async caller can yield to the UI between steps.
+ */
+function* estimateTempo(
+  source: Float32Array,
+  sr: number,
+): Generator<void, TempoVote | null, void> {
+  const { env, envHz } = onsetEnvelope(source, sr)
+  if (env.length < envHz * 2) return null
+  const on = sparseOnsets(env)
+  if (on.idx.length < 8) return null
+  const prof = new Float64Array(FOLD_BINS)
+  yield
+
+  // --- multi-window vote ---
+  const nWin = Math.max(1, Math.floor(env.length / (WINDOW_SEC * envHz)))
+  const winLen = env.length / nWin
+  const bounds: { from: number; lo: number; hi: number }[] = []
+  for (let w = 0; w < nWin; w++) {
+    const from = Math.round(w * winLen)
+    const to = Math.round((w + 1) * winLen)
+    bounds.push({ from, lo: lowerBound(on, from), hi: lowerBound(on, to) })
+  }
+  const nSteps = Math.floor((SCAN_MAX - SCAN_MIN) / SCAN_STEP) + 1
+  const curve = new Float64Array(nSteps)
+  const bpmAt = (s: number) => SCAN_MIN + s * SCAN_STEP
+  for (let s = 0; s < nSteps; s++) {
+    const bpm = bpmAt(s)
+    let acc = 0
+    for (const b of bounds) {
+      if (b.hi - b.lo < 8) continue
+      acc += Math.max(0, combContrast(on, b.lo, b.hi, b.from, bpm, envHz, prof) - 1)
+    }
+    curve[s] = acc / nWin
+    if (s % 200 === 199) yield
+  }
+  const peakNear = (bpm: number, tol: number): number => {
+    const a = Math.max(0, Math.round((bpm * (1 - tol) - SCAN_MIN) / SCAN_STEP))
+    const z = Math.min(nSteps - 1, Math.round((bpm * (1 + tol) - SCAN_MIN) / SCAN_STEP))
+    let best = -1
+    for (let s = a; s <= z; s++) if (best < 0 || curve[s]! > curve[best]!) best = s
+    return best
+  }
+
+  // --- candidates: strongest window-vote peaks, re-scored on the whole region ---
+  const prefer = (b: number) => (b >= PREFER_MIN && b <= PREFER_MAX ? 1.06 : 1)
+  const peaks: number[] = []
+  for (let s = 1; s < nSteps - 1; s++) {
+    const v = curve[s]!
+    const b = bpmAt(s)
+    if (v <= 0 || v < curve[s - 1]! || v < curve[s + 1]! || b < MIN_BPM || b > MAX_BPM) continue
+    peaks.push(s)
+  }
+  peaks.sort((x, y) => curve[y]! * prefer(bpmAt(y)) - curve[x]! * prefer(bpmAt(x)))
+  const cands: number[] = []
+  for (const s of peaks) {
+    if (cands.length >= MAX_CANDS) break
+    if (cands.some((c) => Math.abs(bpmAt(c) - bpmAt(s)) < bpmAt(s) * 0.015)) continue
+    cands.push(s)
+  }
+  if (!cands.length) return null
+
+  /** Whole-region beat-grid alignment around `coarse`, parabolic peak. */
+  const refine = (coarse: number): { bpm: number; contrast: number } => {
+    const nRef = Math.round((coarse * REFINE_SPAN) / REFINE_STEP)
+    const cs: number[] = []
+    let bi = 0
+    for (let r = -nRef; r <= nRef; r++) {
+      cs.push(combContrast(on, 0, on.idx.length, 0, coarse + r * REFINE_STEP, envHz, prof))
+      if (cs[cs.length - 1]! > cs[bi]!) bi = cs.length - 1
+    }
+    let bpm = coarse + (bi - nRef) * REFINE_STEP
+    if (bi > 0 && bi < cs.length - 1) {
+      bpm += parabolic(cs[bi - 1]!, cs[bi]!, cs[bi + 1]!) * REFINE_STEP
+    }
+    return { bpm, contrast: cs[bi]! }
+  }
+  let winner = { s: cands[0]!, bpm: 0, score: -Infinity }
+  for (const s of cands) {
+    const r = refine(bpmAt(s))
+    const score = (r.contrast - 1) * prefer(r.bpm)
+    if (score > winner.score) winner = { s, bpm: r.bpm, score }
+    yield
+  }
+
+  // --- octave: a half-time grid won → go to the double only if there is real
+  // energy between its beats AND the fast grid itself scores well ---
+  let pickS = winner.s
+  let doubled = false
+  for (let i = 0; i < 2; i++) {
+    const b = bpmAt(pickS)
+    if (b * 2 > PREFER_MAX) break
+    const dS = peakNear(b * 2, 0.01)
+    if (dS < 0 || curve[dS]! < DOUBLE_RATIO * curve[pickS]!) break
+    if (offBeatRatio(on, bounds, b, envHz, prof) < OFFBEAT_RATIO) break
+    pickS = dS
+    doubled = true
+  }
+  const finalBpm = doubled ? refine(bpmAt(pickS)).bpm : winner.bpm
+  return { bpm: roundBpm(finalBpm), confidence: curve[pickS]! }
+}
+
+type Prepared = {
+  firstBeatMs: number
+  monoRegion: Float32Array
+  kickRegion: Float32Array
+  useKick: boolean
+}
+
+/** Silence end (= first beat) plus the sound-start → mid-track region. */
+function prepareRegion(buffer: AudioBuffer): Prepared | null {
   const sr = buffer.sampleRate
   const total = buffer.length
   if (total < sr * 2) return null
@@ -486,41 +471,92 @@ function detectTempoSync(
 
   const monoRegion = mixMono(buffer, soundStart, regionLen)
   const kickRegion = bandpassKick(monoRegion, sr)
+  // If kick band is weak vs full signal → acoustic / no kick (fallback)
   const kickEnergy = meanAbs(kickRegion)
   const fullEnergy = meanAbs(monoRegion)
   const useKick = fullEnergy > 0 && kickEnergy / fullEnergy > 0.18
+  return { firstBeatMs: Math.max(0, firstBeatMs), monoRegion, kickRegion, useKick }
+}
 
-  const winSamples = Math.floor(WINDOW_SEC * sr)
-  const starts = windowStarts(0, regionLen, winSamples)
-
-  const run = (src: Float32Array): WindowVote[] => {
-    const votes: WindowVote[] = []
-    for (const st of starts) {
-      const len = Math.min(winSamples, regionLen - st)
-      if (len < sr * 2) continue
-      const vote = analyzeWindow(src.subarray(st, st + len), sr)
-      if (vote) votes.push(vote)
-    }
-    return votes
+/** Kick first; full band when the kick path finds nothing. */
+function* detectCore(
+  p: Prepared,
+  sr: number,
+): Generator<void, { vote: TempoVote; path: 'kick' | 'full' } | null, void> {
+  if (p.useKick) {
+    const v = yield* estimateTempo(p.kickRegion, sr)
+    if (v && v.confidence > 0) return { vote: v, path: 'kick' }
   }
+  const v = yield* estimateTempo(p.monoRegion, sr)
+  return v ? { vote: v, path: 'full' } : null
+}
 
-  let path: 'kick' | 'full' = useKick ? 'kick' : 'full'
-  let votes = run(useKick ? kickRegion : monoRegion)
-  let voted = voteBpm(votes)
-  if ((!voted || voted.confidence <= 0) && useKick) {
-    path = 'full'
-    votes = run(monoRegion)
-    voted = voteBpm(votes)
-  }
-  if (!voted) return null
-
+function toResult(
+  p: Prepared,
+  r: { vote: TempoVote; path: 'kick' | 'full' },
+): TempoResult {
   return {
-    bpm: voted.bpm,
-    firstBeatMs: Math.max(0, firstBeatMs),
-    beatOffsetMs: Math.max(0, firstBeatMs),
-    confidence: Math.min(1, Math.max(0, voted.confidence)),
-    path,
+    bpm: r.vote.bpm,
+    firstBeatMs: p.firstBeatMs,
+    beatOffsetMs: p.firstBeatMs,
+    confidence: Math.min(1, Math.max(0, r.vote.confidence)),
+    path: r.path,
   }
+}
+
+/** Mean absolute amplitude — used to decide kick vs full fallback. */
+function meanAbs(samples: Float32Array): number {
+  let s = 0
+  for (let i = 0; i < samples.length; i++) s += Math.abs(samples[i]!)
+  return s / Math.max(1, samples.length)
+}
+
+async function yieldToUi(): Promise<void> {
+  await new Promise<void>((r) => setTimeout(r, 0))
+}
+
+/**
+ * Detect tempo (kick-band preferred) and sound-start as firstBeatMs.
+ * Analyzes from sound start to mid-track (duration/2).
+ */
+export async function detectTempoFromAudioBufferAsync(
+  buffer: AudioBuffer,
+  opts?: {
+    beatsPerBar?: number
+    onProgress?: (p: DetectProgress) => void
+  },
+): Promise<TempoResult | null> {
+  const onProgress = opts?.onProgress
+  onProgress?.({ phase: 'Поиск начала звука…', current: 0, total: 4 })
+  await yieldToUi()
+  const p = prepareRegion(buffer)
+  if (!p) return null
+
+  onProgress?.({ phase: 'Фильтр бочки…', current: 1, total: 4 })
+  await yieldToUi()
+  const phase = p.useKick ? 'Темп по бочке…' : 'Темп (полный сигнал)…'
+  onProgress?.({ phase, current: 2, total: 4 })
+  const gen = detectCore(p, buffer.sampleRate)
+  let step = gen.next()
+  while (!step.done) {
+    await yieldToUi()
+    step = gen.next()
+  }
+  onProgress?.({ phase: 'Готово', current: 4, total: 4 })
+  return step.value ? toResult(p, step.value) : null
+}
+
+/** Sync wrapper for save-path / tests. */
+export function detectTempoFromAudioBuffer(
+  buffer: AudioBuffer,
+  _opts?: { beatsPerBar?: number },
+): TempoResult | null {
+  const p = prepareRegion(buffer)
+  if (!p) return null
+  const gen = detectCore(p, buffer.sampleRate)
+  let step = gen.next()
+  while (!step.done) step = gen.next()
+  return step.value ? toResult(p, step.value) : null
 }
 
 /** Build a synthetic click-track AudioBuffer for tests. */

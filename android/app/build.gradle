@@ -56,9 +56,9 @@ android {
     defaultConfig {
         applicationId "ru.khmarenko.playbackplayer"
         minSdkVersion rootProject.ext.minSdkVersion
-        // Informal device builds were v1–v3; 1.1.0=4 … 1.6.8=19; this release is 1.6.9.
-        versionCode 20
-        versionName "1.6.9"
+        // Informal device builds were v1–v3; 1.1.0=4 … 1.6.9=20; this release is 1.6.10.
+        versionCode 21
+        versionName "1.6.10"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'

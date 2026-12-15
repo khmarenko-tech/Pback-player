@@ -41,6 +41,13 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 
 0+
 
+## Что нового (1.6.10)
+
+```
+• Точнее BPM: сетка долей с дробным периодом (исправлен сдвиг 164→153.8 на роке)
+• Та же первая доля по началу звука и путь по бочке / полный сигнал
+```
+
 ## Что нового (1.6.9)
 
 ```
@@ -125,7 +132,7 @@ Playback-player — офлайн-плеер минусовок с клик-тр�
 | Поле | Значение |
 | --- | --- |
 | Package name | `ru.khmarenko.playbackplayer` |
-| versionName | `1.6.9` |
-| versionCode | `20` |
-| APK (RuStore) | `playback-player-1.6.9-rustore.apk` |
-| AAB (если нужен) | `playback-player-1.6.9-rustore.aab` |
+| versionName | `1.6.10` |
+| versionCode | `21` |
+| APK (RuStore) | `playback-player-1.6.10-rustore.apk` |
+| AAB (если нужен) | `playback-player-1.6.10-rustore.aab` |

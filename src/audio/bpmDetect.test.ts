@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   detectTempoFromAudioBuffer,
+  detectTempoFromAudioBufferAsync,
   synthesizeAcousticPlucks,
   synthesizeClickTrack,
   synthesizeRockMix,
@@ -93,5 +94,41 @@ describe('detectTempoFromAudioBuffer', () => {
     expect(Math.abs(result!.bpm - 120)).toBeLessThanOrEqual(3)
     expect(Math.abs(result!.firstBeatMs - silenceMs)).toBeLessThanOrEqual(10)
     expect(result!.path).toBe('full')
+  })
+
+  it('rock mix at 164 BPM is detected within ±0.5 (kick path)', () => {
+    const buf = synthesizeRockMix(fakeCtx, 164, 120, { leadingSilenceMs: 130 })
+    const result = detectTempoFromAudioBuffer(buf)
+    expect(result).not.toBeNull()
+    expect(Math.abs(result!.bpm - 164)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(result!.firstBeatMs - 130)).toBeLessThanOrEqual(10)
+    expect(result!.path).toBe('kick')
+  })
+
+  it('click track at 163.3 BPM is detected within ±0.5 (no integer-lag quantisation)', () => {
+    const buf = synthesizeClickTrack(fakeCtx, 163.3, 120, { leadingSilenceMs: 130 })
+    const result = detectTempoFromAudioBuffer(buf)
+    expect(result).not.toBeNull()
+    expect(Math.abs(result!.bpm - 163.3)).toBeLessThanOrEqual(0.5)
+  })
+
+  it.each([128, 97])('rock mix at %i BPM is detected within ±0.5', (bpm) => {
+    const buf = synthesizeRockMix(fakeCtx, bpm, 120, { leadingSilenceMs: 300 })
+    const result = detectTempoFromAudioBuffer(buf)
+    expect(result).not.toBeNull()
+    expect(Math.abs(result!.bpm - bpm)).toBeLessThanOrEqual(0.5)
+  })
+
+  it('async detector agrees with the sync one and reports progress', async () => {
+    const buf = synthesizeRockMix(fakeCtx, 164, 60, { leadingSilenceMs: 130 })
+    const phases: string[] = []
+    const a = await detectTempoFromAudioBufferAsync(buf, {
+      onProgress: (p) => phases.push(p.phase),
+    })
+    const s = detectTempoFromAudioBuffer(buf)
+    expect(a).not.toBeNull()
+    expect(a!.bpm).toBe(s!.bpm)
+    expect(a!.firstBeatMs).toBe(s!.firstBeatMs)
+    expect(phases.at(-1)).toBe('Готово')
   })
 })
